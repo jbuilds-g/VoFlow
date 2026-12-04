@@ -66,7 +66,10 @@ class GeminiApiClient {
             val result = executeAudioRequest(model, apiKey, base64Audio, mode, audioMimeType(audioFile))
 
             if (result.isSuccess && result.getOrNull()?.trim().orEmpty().isNotBlank()) {
-                return@withContext Result.success(result.getOrNull()!!.trim())
+                val transcript = result.getOrThrow().trim()
+                return@withContext Result.success(if (mode.equals("smart", ignoreCase = true)) {
+                    cleanSmartRestarts(transcript)
+                } else transcript)
             }
 
             val error = result.exceptionOrNull()
@@ -134,6 +137,16 @@ class GeminiApiClient {
                 - Do not censor, sanitize, summarize, shorten, or rewrite the speaker's message.
                 - Never invent facts, words, names, or details that are not supported by the audio.
                 - If a phrase is genuinely unclear, use the most acoustically plausible interpretation supported by context rather than silently inventing a different idea.
+
+                Before returning the text, listen through each hesitation and keep the completed thought.
+                A repeated clause can be a restart even when a pause or filler separates the two attempts.
+                Use the surrounding grammar to distinguish a hesitation sound from a real word such as "ours" or "us".
+                Examples of the intended editing:
+                - "Um, can you send, can you send us ours?" becomes "Can you send us ours?"
+                - "Meet at four, uh, sorry, five on Tuesday" becomes "Meet at five on Tuesday."
+                - "I was going to, I was going to call" becomes "I was going to call."
+                - "That was very, very good" keeps both instances of "very" when the speaker stresses them.
+                Apply the same judgment in the speaker's language. Preserve quoted wording and deliberate contrasts.
 
                 OUTPUT RULES:
                 - Return ONLY the final polished dictated text.

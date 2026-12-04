@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,16 +85,38 @@ class AuraAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val editor = capturedEditor
-        if (editor != null && (event.windowId == editor.node.windowId ||
-                event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
-            // A chat can reuse the same window and EditText when its content changes.
-            capturedEditor = null
-        }
+        if (editor != null && invalidatesEditor(event, editor.node)) capturedEditor = null
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 checkFocusAndUpdateOverlay(event)
             }
+        }
+    }
+
+    private fun invalidatesEditor(event: AccessibilityEvent, editor: AccessibilityNodeInfo): Boolean {
+        val source = event.source
+        if (event.windowId != editor.windowId) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return false
+            // The keyboard and floating mic can announce changes while the app retains input focus.
+            val type = source?.window?.type ?: windows.firstOrNull { it.id == event.windowId }?.type
+            if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+                (type == AccessibilityWindowInfo.TYPE_SYSTEM && event.packageName == packageName)) return false
+            return true
+        }
+        return when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_FOCUSED -> source != editor
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                // A refresh of the editor's text is ordinary typing. A subtree replacement
+                // can be navigation to another chat that reuses the same editor node.
+                val change = event.contentChangeTypes
+                val editorUpdates = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION or
+                    AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+                source != editor || change == 0 || (change and editorUpdates.inv()) != 0
+            }
+            else -> true
         }
     }
 

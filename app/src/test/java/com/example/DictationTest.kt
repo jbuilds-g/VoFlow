@@ -36,7 +36,18 @@ class DictationTest {
         assertNull(selectionEdit("draft", -1, -1, "X"))
     }
 
-    @Test fun chatChangeInvalidatesEvenAReusedEditorNode() {
+    @Test fun smartModeCleansMarkedRestartsAndKeepsMeaningfulRepetition() {
+        assertEquals("Can you send us ours?", com.example.data.cleanSmartRestarts("Can you—can you send us ours?"))
+        assertEquals("I was going to call.", com.example.data.cleanSmartRestarts("I was going to, I was going to call."))
+        val deliberate = "It was very, very good. What I had had mattered."
+        assertEquals(deliberate, com.example.data.cleanSmartRestarts(deliberate))
+    }
+
+    @Test fun editorTextRefreshAllowsInsertion() = verifyEditorChange(benign = true)
+
+    @Test fun chatChangeInvalidatesEvenAReusedEditorNode() = verifyEditorChange(benign = false)
+
+    private fun verifyEditorChange(benign: Boolean) {
         val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
         val root = mock(AccessibilityNodeInfo::class.java)
         val field = mock(AccessibilityNodeInfo::class.java)
@@ -52,9 +63,15 @@ class DictationTest {
         val change = mock(AccessibilityEvent::class.java)
         `when`(change.windowId).thenReturn(7)
         `when`(change.eventType).thenReturn(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        if (benign) {
+            `when`(change.source).thenReturn(field)
+            `when`(change.contentChangeTypes).thenReturn(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT)
+        }
+        `when`(field.refresh()).thenReturn(true)
+        `when`(field.performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())).thenReturn(true)
         service.onAccessibilityEvent(change)
-        assertFalse(service.insertInCapturedEditor("private"))
-        verify(root, times(1)).findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        assertEquals(benign, service.insertInCapturedEditor("private"))
+        verify(field, times(if (benign) 1 else 0)).performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())
     }
 
     @Test fun failedStopDiscardsEvenANonemptyFile() = runTest {

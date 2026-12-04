@@ -165,7 +165,7 @@ class OverlayService : Service() {
     }
 
     private val geminiApiClient = GeminiApiClient()
-    private var pendingTranscript: String? = null
+    private val pendingTranscript = MutableStateFlow<String?>(null)
     private var recordingEditorService: AuraAccessibilityService? = null
     private var recordingFile: File? = null
     private var dismissTargetView: ComposeView? = null
@@ -220,11 +220,14 @@ class OverlayService : Service() {
             setContent {
                 MyApplicationTheme {
                     val state by _overlayState.collectAsState()
+                    val transcript by pendingTranscript.collectAsState()
                     val canRetry by _canRetry.collectAsState()
                     val cooldownSeconds by QuotaCooldownController.remainingSeconds.collectAsState()
                     DraggableFloatingMicButton(
                         state = state,
                         canRetry = canRetry,
+                        canCopy = transcript != null,
+                        onCopy = ::copyTranscript,
                         cooldownSeconds = cooldownSeconds,
                         onDragStart = { beginOverlayDrag() },
                         onDragDelta = { dx, dy ->
@@ -310,25 +313,28 @@ class OverlayService : Service() {
             OverlayState.IDLE -> startRecording()
             OverlayState.RECORDING -> stopRecordingAndProcess()
             OverlayState.PROCESSING -> Unit
-            OverlayState.COPY -> {
-                val text = pendingTranscript ?: return
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                val clip = android.content.ClipData.newPlainText("VoFlow dictation", text)
-                clip.description.extras = android.os.PersistableBundle().apply {
-                    putBoolean("android.content.extra.IS_SENSITIVE", true)
-                }
-                clipboard.setPrimaryClip(clip)
-                discardResult()
-            }
+            OverlayState.COPY -> copyTranscript()
             OverlayState.SUCCESS -> Unit
             OverlayState.ERROR -> discardResult()
         }
     }
 
+    private fun copyTranscript() {
+        val text = pendingTranscript.value ?: return
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText("VoFlow dictation", text)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        clipboard.setPrimaryClip(clip)
+        pendingTranscript.value = null
+        if (_overlayState.value == OverlayState.COPY) discardResult()
+    }
+
     private fun discardResult() {
         recordingFile?.delete()
         recordingFile = null
-        pendingTranscript = null
+        pendingTranscript.value = null
         recordingEditorService?.clearCapturedEditor()
         recordingEditorService = null
         _canRetry.value = false
@@ -345,6 +351,7 @@ class OverlayService : Service() {
     }
 
     private fun startRecording() {
+        pendingTranscript.value = null
         recordingFile?.let { if (it.exists()) it.delete() }; recordingFile = null; _canRetry.value = false
         val apiKey = securePreferences.getApiKey()
         if (apiKey.isBlank()) {
@@ -395,10 +402,10 @@ class OverlayService : Service() {
                 mode = mode
             )
             if (historyEntry == null) file.delete()
+            pendingTranscript.value = text
             val accessibilityService = AuraAccessibilityService.instance
             if (accessibilityService == null || accessibilityService !== recordingEditorService ||
                 !accessibilityService.insertInCapturedEditor(text)) {
-                pendingTranscript = text
                 recordingFile = null
                 _canRetry.value = false
                 _overlayState.value = OverlayState.COPY
@@ -445,6 +452,8 @@ class OverlayService : Service() {
 fun DraggableFloatingMicButton(
     state: OverlayState,
     canRetry: Boolean,
+    canCopy: Boolean,
+    onCopy: () -> Unit,
     cooldownSeconds: Int,
     onDragStart: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
@@ -485,6 +494,11 @@ fun DraggableFloatingMicButton(
             }
         }
 
+        if (canCopy && (state == OverlayState.SUCCESS || state == OverlayState.IDLE)) {
+            androidx.compose.material3.FilledTonalButton(onClick = onCopy) {
+                androidx.compose.material3.Text("Copy")
+            }
+        }
         if (state == OverlayState.COPY || (state == OverlayState.ERROR && canRetry)) {
             androidx.compose.material3.FilledTonalButton(onClick = onDiscard) {
                 androidx.compose.material3.Text("Discard")
