@@ -51,7 +51,7 @@ class GeminiApiClient {
         mode: String = "smart",
         selectedModel: String = DEFAULT_MODEL
     ): Result<String> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) throw IllegalStateException("No API key configured.")
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("No API key configured."))
         if (!audioFile.exists() || audioFile.length() == 0L) {
             return@withContext Result.failure(
                 IllegalStateException("Audio capture buffer is empty (0 bytes). Check microphone permissions.")

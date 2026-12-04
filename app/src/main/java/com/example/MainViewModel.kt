@@ -42,6 +42,7 @@ data class MainUiState(
     val availableModels: List<String> = emptyList(),
     val isLoadingModels: Boolean = false,
     val modelsLoadError: String? = null,
+    val canRetrySandbox: Boolean = false,
     val isSandboxRecording: Boolean = false,
     val isSandboxProcessing: Boolean = false,
     val sandboxRecordingSeconds: Int = 0,
@@ -51,10 +52,16 @@ data class MainUiState(
     val feedbackMessage: String? = null
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val securePreferences = SecurePreferences(application)
-    private val geminiApiClient = GeminiApiClient()
-    private val audioCaptureEngine = AudioCaptureEngine(application)
+class MainViewModel internal constructor(
+    application: Application,
+    private val geminiApiClient: GeminiApiClient,
+    private val audioCaptureEngine: AudioCaptureEngine,
+    private val securePreferences: SecurePreferences
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(
+        application, GeminiApiClient(), AudioCaptureEngine(application), SecurePreferences(application)
+    )
+
     private val _uiState = MutableStateFlow(
         MainUiState(
             apiKey = securePreferences.getApiKey(),
@@ -97,7 +104,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = geminiApiClient.testApiKey(key)
             if (result.isSuccess) {
-                securePreferences.setApiKey(key)
+                if (!securePreferences.setApiKey(key)) {
+                    _uiState.update { it.copy(isValidatingApiKey = false, isApiKeyValid = false,
+                        apiKeyValidationResult = "Could not save the key to secure storage. Try again.") }
+                    return@launch
+                }
                 _uiState.update { it.copy(isValidatingApiKey = false, apiKeyValidationResult = "API Key validated & securely encrypted with AES-256!", isApiKeyValid = true, hasValidApiKey = true) }
                 loadAvailableModels()
             } else {
@@ -144,6 +155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startSandboxRecording() {
+        if (_uiState.value.run { isSandboxRecording || isSandboxProcessing || canRetrySandbox }) return
         val key = securePreferences.getApiKey()
         if (key.isBlank()) { _uiState.update { it.copy(lastErrorMessage = "Please enter and save your Google AI Studio API key first.", feedbackMessage = "Please configure your Gemini API Key in settings.") }; return }
         val res = audioCaptureEngine.startRecording()
@@ -156,37 +168,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopSandboxRecording() {
+        if (!_uiState.value.isSandboxRecording) return
         timerJob?.cancel()
-        val file = audioCaptureEngine.stopRecording()
         _uiState.update { it.copy(isSandboxRecording = false, isSandboxProcessing = true) }
-        if (file == null || file.length() == 0L) { _uiState.update { it.copy(isSandboxProcessing = false, lastErrorMessage = "No audio was captured (0 bytes). Check microphone permission or speak louder.", feedbackMessage = "No audio recorded.") }; return }
-        _uiState.update { it.copy(lastAudioInfo = "Recorded ${file.length() / 1024}KB (${_uiState.value.sandboxRecordingSeconds}s)") }
         viewModelScope.launch {
-            val mode = _uiState.value.transcriptionMode
-            val selectedModel = _uiState.value.selectedModel
-            val result = geminiApiClient.transcribeAudio(apiKey = securePreferences.getApiKey(), audioFile = file, mode = mode, selectedModel = selectedModel)
-            if (result.isSuccess) {
-                val newText = (result.getOrNull() ?: "").trim()
-                if (newText.isBlank()) { _uiState.update { it.copy(isSandboxProcessing = false, lastErrorMessage = "No speech detected in audio. Please speak louder and closer to the microphone.", feedbackMessage = "No speech detected in audio.") }; return@launch }
-                val historyEntry = TranscriptionHistory.save(
-                    context = getApplication(),
-                    sourceAudioFile = file,
-                    text = newText,
-                    durationMs = audioCaptureEngine.lastRecordingDurationMs,
-                    model = geminiApiClient.resolveModel(selectedModel),
-                    mode = mode
-                )
-                if (historyEntry == null) file.delete()
-                _uiState.update { current ->
-                    val currentText = current.sandboxTranscribedText
-                    val combined = if (currentText.isNotBlank()) { if (currentText.endsWith(" ") || currentText.endsWith("\n")) "$currentText$newText" else "$currentText $newText" } else newText
-                    current.copy(isSandboxProcessing = false, sandboxTranscribedText = combined, lastErrorMessage = null, feedbackMessage = "Dictated ${newText.split(" ").size} words successfully!")
-                }
-            } else {
-                file.delete()
-                val err = result.exceptionOrNull()?.message ?: "Transcription error"
-                _uiState.update { it.copy(isSandboxProcessing = false, lastErrorMessage = err, feedbackMessage = "Dictation error: $err") }
+            val file = audioCaptureEngine.stopRecording()
+            if (file == null) {
+                recordedAudioFile = null
+                _uiState.update { it.copy(isSandboxProcessing = false, lastErrorMessage = "Recording too short. Try again.") }
+                return@launch
             }
+            _uiState.update { it.copy(lastAudioInfo = "Recorded ${file.length() / 1024}KB (${it.sandboxRecordingSeconds}s)") }
+            transcribeSandbox(file)
+        }
+    }
+
+    fun retrySandbox() {
+        if (!_uiState.value.canRetrySandbox) return
+        val file = recordedAudioFile
+        if (file == null || !file.exists()) {
+            discardSandbox()
+            return
+        }
+        _uiState.update { it.copy(canRetrySandbox = false, isSandboxProcessing = true, lastErrorMessage = null) }
+        viewModelScope.launch { transcribeSandbox(file) }
+    }
+
+    fun discardSandbox() {
+        if (!_uiState.value.canRetrySandbox) return
+        recordedAudioFile?.delete()
+        recordedAudioFile = null
+        _uiState.update { it.copy(canRetrySandbox = false, lastErrorMessage = null, lastAudioInfo = null) }
+    }
+
+    private suspend fun transcribeSandbox(file: File) {
+        val mode = _uiState.value.transcriptionMode
+        val selectedModel = _uiState.value.selectedModel
+        val result = geminiApiClient.transcribeAudio(apiKey = securePreferences.getApiKey(), audioFile = file, mode = mode, selectedModel = selectedModel)
+        if (result.isSuccess) {
+            val newText = (result.getOrNull() ?: "").trim()
+            if (newText.isBlank()) {
+                file.delete()
+                recordedAudioFile = null
+                _uiState.update { it.copy(isSandboxProcessing = false, lastErrorMessage = "No speech detected in audio.") }
+                return
+            }
+            val historyEntry = TranscriptionHistory.save(
+                context = getApplication(),
+                sourceAudioFile = file,
+                text = newText,
+                durationMs = audioCaptureEngine.lastRecordingDurationMs,
+                model = geminiApiClient.resolveModel(selectedModel),
+                mode = mode
+            )
+            if (historyEntry == null) file.delete()
+            recordedAudioFile = null
+            _uiState.update { current ->
+                val currentText = current.sandboxTranscribedText
+                val combined = if (currentText.isNotBlank()) { if (currentText.endsWith(" ") || currentText.endsWith("\n")) "$currentText$newText" else "$currentText $newText" } else newText
+                current.copy(isSandboxProcessing = false, sandboxTranscribedText = combined, lastErrorMessage = null, feedbackMessage = "Dictated ${newText.split(" ").size} words successfully!")
+            }
+        } else {
+            val retry = result.exceptionOrNull() !is GeminiApiClient.NoSpeechDetectedException && file.exists()
+            if (!retry) {
+                file.delete()
+                recordedAudioFile = null
+            }
+            val err = result.exceptionOrNull()?.message ?: "Transcription error"
+            _uiState.update { it.copy(isSandboxProcessing = false, canRetrySandbox = retry, lastErrorMessage = err, feedbackMessage = "Dictation error: $err") }
         }
     }
 
@@ -195,5 +244,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearErrorMessage() { _uiState.update { it.copy(lastErrorMessage = null) } }
     fun copySandboxText() { val text = _uiState.value.sandboxTranscribedText; if (text.isNotBlank()) { val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; clipboard.setPrimaryClip(ClipData.newPlainText("AuraVoice", text)); _uiState.update { it.copy(feedbackMessage = "Text copied to clipboard") } } }
     fun clearFeedback() { _uiState.update { it.copy(feedbackMessage = null) } }
-    override fun onCleared() { super.onCleared(); timerJob?.cancel(); audioCaptureEngine.cancelRecording() }
+    override fun onCleared() { super.onCleared(); timerJob?.cancel(); audioCaptureEngine.cancelRecording(); recordedAudioFile?.delete() }
 }

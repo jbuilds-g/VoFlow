@@ -10,7 +10,8 @@ import androidx.security.crypto.MasterKey
  */
 class SecurePreferences(context: Context) {
 
-    private val prefs: SharedPreferences = try {
+    private val fallback = context.getSharedPreferences("auravoice_prefs_fallback", Context.MODE_PRIVATE)
+    private val secure: SharedPreferences? = try {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
@@ -23,10 +24,30 @@ class SecurePreferences(context: Context) {
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
     } catch (e: Exception) {
-        context.getSharedPreferences("auravoice_prefs_fallback", Context.MODE_PRIVATE)
+        null
+    }
+    private val prefs = secure ?: fallback
+
+    init {
+        synchronized(credentialLock) {
+            val legacyKey = fallback.getString(KEY_API_KEY, null)
+            if (legacyKey != null && secure != null) {
+                // Keep the encrypted value when both stores contain a credential.
+                val migrated = try {
+                    !secure.getString(KEY_API_KEY, null).isNullOrBlank() ||
+                        secure.edit().putString(KEY_API_KEY, legacyKey).commit()
+                } catch (_: Exception) {
+                    false
+                }
+                if (migrated) {
+                    fallback.edit().remove(KEY_API_KEY).commit()
+                }
+            }
+        }
     }
 
     companion object {
+        private val credentialLock = Any()
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_OVERLAY_ACTIVE = "overlay_active"
         private const val KEY_TRANSCRIPTION_MODE = "transcription_mode"
@@ -36,16 +57,27 @@ class SecurePreferences(context: Context) {
         private const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     }
 
-    fun getApiKey(): String = prefs.getString(KEY_API_KEY, "") ?: ""
+    fun getApiKey(): String = try {
+        secure?.getString(KEY_API_KEY, "").orEmpty()
+    } catch (_: Exception) {
+        ""
+    }
 
     fun hasValidApiKey(): Boolean = getApiKey().isNotBlank()
 
-    fun setApiKey(key: String) {
-        prefs.edit().putString(KEY_API_KEY, key.trim()).apply()
+    fun setApiKey(key: String): Boolean = synchronized(credentialLock) {
+        try {
+            secure?.edit()?.putString(KEY_API_KEY, key.trim())?.commit() == true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun clearApiKey() {
-        prefs.edit().putString(KEY_API_KEY, "").apply()
+        synchronized(credentialLock) {
+            fallback.edit().remove(KEY_API_KEY).commit()
+            secure?.edit()?.remove(KEY_API_KEY)?.commit()
+        }
     }
 
     fun isOverlayActive(): Boolean = prefs.getBoolean(KEY_OVERLAY_ACTIVE, false)

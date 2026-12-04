@@ -99,6 +99,7 @@ enum class OverlayState {
     IDLE,
     RECORDING,
     PROCESSING,
+    COPY,
     SUCCESS,
     ERROR
 }
@@ -164,7 +165,9 @@ class OverlayService : Service() {
     }
 
     private val geminiApiClient = GeminiApiClient()
-    private var retryFile: File? = null
+    private var pendingTranscript: String? = null
+    private var recordingEditorService: AuraAccessibilityService? = null
+    private var recordingFile: File? = null
     private var dismissTargetView: ComposeView? = null
     private var dismissTargetParams: WindowManager.LayoutParams? = null
     private var isFloatingButtonDismissed = false
@@ -231,6 +234,7 @@ class OverlayService : Service() {
                         onDragEnd = { finishOverlayDrag() },
                         onDragCancel = { finishOverlayDrag() },
                         onClick = { onMicButtonClicked() },
+                        onDiscard = { discardResult() },
                         onRetry = { retryLastAttempt() }
                     )
                 }
@@ -301,13 +305,35 @@ class OverlayService : Service() {
     }
 
     private fun onMicButtonClicked() {
-        if (QuotaCooldownController.remainingSeconds.value > 0) return
+        if (_overlayState.value == OverlayState.IDLE && QuotaCooldownController.remainingSeconds.value > 0) return
         when (_overlayState.value) {
             OverlayState.IDLE -> startRecording()
             OverlayState.RECORDING -> stopRecordingAndProcess()
             OverlayState.PROCESSING -> Unit
-            OverlayState.SUCCESS, OverlayState.ERROR -> { _overlayState.value = OverlayState.IDLE; applyVisibilityRules() }
+            OverlayState.COPY -> {
+                val text = pendingTranscript ?: return
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val clip = android.content.ClipData.newPlainText("VoFlow dictation", text)
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+                clipboard.setPrimaryClip(clip)
+                discardResult()
+            }
+            OverlayState.SUCCESS -> Unit
+            OverlayState.ERROR -> discardResult()
         }
+    }
+
+    private fun discardResult() {
+        recordingFile?.delete()
+        recordingFile = null
+        pendingTranscript = null
+        recordingEditorService?.clearCapturedEditor()
+        recordingEditorService = null
+        _canRetry.value = false
+        _overlayState.value = OverlayState.IDLE
+        applyVisibilityRules()
     }
 
     private fun triggerHaptic() {
@@ -319,37 +345,47 @@ class OverlayService : Service() {
     }
 
     private fun startRecording() {
-        retryFile?.let { if (it.exists()) it.delete() }; retryFile = null; _canRetry.value = false
+        recordingFile?.let { if (it.exists()) it.delete() }; recordingFile = null; _canRetry.value = false
         val apiKey = securePreferences.getApiKey()
         if (apiKey.isBlank()) {
             _overlayState.value = OverlayState.ERROR; Log.w(TAG, "Cannot record: no API key configured."); applyVisibilityRules(); return
         }
+        recordingEditorService = AuraAccessibilityService.instance?.also { it.captureEditor() }
         val result = audioCaptureEngine.startRecording()
-        if (result.isSuccess) { triggerHaptic(); _overlayState.value = OverlayState.RECORDING; Log.d(TAG, "Recording started via floating overlay") }
+        if (result.isSuccess) { recordingFile = result.getOrNull(); triggerHaptic(); _overlayState.value = OverlayState.RECORDING; Log.d(TAG, "Recording started via floating overlay") }
         else { Log.e(TAG, "Microphone error: ${result.exceptionOrNull()?.message}"); _overlayState.value = OverlayState.ERROR; applyVisibilityRules() }
     }
 
     private fun stopRecordingAndProcess() {
         triggerHaptic(); _overlayState.value = OverlayState.PROCESSING
-        val recordedFile = audioCaptureEngine.stopRecording()
-        if (recordedFile == null) { Log.w(TAG, "No audio captured"); _overlayState.value = OverlayState.ERROR; applyVisibilityRules(); return }
-        serviceScope.launch { processAudioFile(recordedFile) }
+        serviceScope.launch {
+            val file = audioCaptureEngine.stopRecording()
+            if (file == null) {
+                recordingFile = null
+                Toast.makeText(this@OverlayService, "Recording too short. Try again.", Toast.LENGTH_SHORT).show()
+                _overlayState.value = OverlayState.ERROR
+                applyVisibilityRules()
+                return@launch
+            }
+            processAudioFile(file)
+        }
     }
 
     private suspend fun processAudioFile(file: File) {
         val apiKey = securePreferences.getApiKey()
         val mode = securePreferences.getTranscriptionMode()
         val selectedModel = securePreferences.getSelectedModel()
+        val started = android.os.SystemClock.elapsedRealtime()
         val result = geminiApiClient.transcribeAudio(apiKey, file, mode, selectedModel)
         if (result.isSuccess) {
             val text = (result.getOrNull() ?: "").trim()
             if (text.isBlank()) {
                 Log.w(TAG, "Transcription returned empty string; treating as no speech detected.")
-                file.delete(); retryFile = null; _canRetry.value = false; _overlayState.value = OverlayState.ERROR; applyVisibilityRules()
+                file.delete(); recordingFile = null; _canRetry.value = false; _overlayState.value = OverlayState.ERROR; applyVisibilityRules()
                 serviceScope.launch { delay(1800); if (_overlayState.value == OverlayState.ERROR && !_canRetry.value) { _overlayState.value = OverlayState.IDLE; applyVisibilityRules() } }
                 return
             }
-            Log.d(TAG, "Transcription succeeded: $text")
+            Log.d(TAG, "Transcription succeeded in ${android.os.SystemClock.elapsedRealtime() - started} ms")
             val historyEntry = TranscriptionHistory.save(
                 context = this,
                 sourceAudioFile = file,
@@ -360,26 +396,33 @@ class OverlayService : Service() {
             )
             if (historyEntry == null) file.delete()
             val accessibilityService = AuraAccessibilityService.instance
-            if (accessibilityService != null) accessibilityService.injectOrAppendTranscribedText(text)
-            else { val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("AuraVoice", text)) }
-            retryFile = null; _canRetry.value = false; _overlayState.value = OverlayState.SUCCESS; delay(1200); _overlayState.value = OverlayState.IDLE; applyVisibilityRules()
+            if (accessibilityService == null || accessibilityService !== recordingEditorService ||
+                !accessibilityService.insertInCapturedEditor(text)) {
+                pendingTranscript = text
+                recordingFile = null
+                _canRetry.value = false
+                _overlayState.value = OverlayState.COPY
+                applyVisibilityRules()
+                return
+            }
+            recordingFile = null; _canRetry.value = false; _overlayState.value = OverlayState.SUCCESS; delay(1200); _overlayState.value = OverlayState.IDLE; applyVisibilityRules()
         } else {
-            val exception = result.exceptionOrNull(); val errorMsg = exception?.message ?: "Transcription failed"
+            val exception = result.exceptionOrNull()
             if (exception is GeminiApiClient.NoSpeechDetectedException) {
                 Log.i(TAG, "No speech detected; retry disabled because there is no recording to retry.")
-                file.delete(); retryFile = null; _canRetry.value = false; _overlayState.value = OverlayState.ERROR; applyVisibilityRules()
+                file.delete(); recordingFile = null; _canRetry.value = false; _overlayState.value = OverlayState.ERROR; applyVisibilityRules()
                 serviceScope.launch { delay(1800); if (_overlayState.value == OverlayState.ERROR && !_canRetry.value) { _overlayState.value = OverlayState.IDLE; applyVisibilityRules() } }
                 return
             }
-            Log.e(TAG, "Transcription error: $errorMsg")
-            retryFile = file; _canRetry.value = true; _overlayState.value = OverlayState.ERROR; applyVisibilityRules()
+            Log.e(TAG, "Transcription failed (${exception?.javaClass?.simpleName})")
+            recordingFile = file; _canRetry.value = true; _overlayState.value = OverlayState.ERROR; applyVisibilityRules()
         }
     }
 
     private fun retryLastAttempt() {
-        if (QuotaCooldownController.remainingSeconds.value > 0) return
-        val file = retryFile
-        if (file == null || !file.exists()) { retryFile = null; _canRetry.value = false; _overlayState.value = OverlayState.IDLE; applyVisibilityRules(); return }
+        if (_overlayState.value != OverlayState.ERROR || !_canRetry.value || QuotaCooldownController.remainingSeconds.value > 0) return
+        val file = recordingFile
+        if (file == null || !file.exists()) { recordingFile = null; _canRetry.value = false; _overlayState.value = OverlayState.IDLE; applyVisibilityRules(); return }
         triggerHaptic(); _overlayState.value = OverlayState.PROCESSING; serviceScope.launch { processAudioFile(file) }
     }
 
@@ -387,6 +430,9 @@ class OverlayService : Service() {
         super.onDestroy()
         if (activeServiceInstance == this) activeServiceInstance = null
         _isServiceRunning.value = false; _overlayState.value = OverlayState.IDLE; serviceScope.cancel(); stopShakeDetection(); hideDismissTarget(); audioCaptureEngine.cancelRecording()
+        recordingFile?.delete()
+        recordingEditorService?.clearCapturedEditor()
+        _canRetry.value = false
         composeView?.let { try { windowManager.removeView(it) } catch (_: Exception) { } }; composeView = null
         dismissTargetView?.let { try { windowManager.removeView(it) } catch (_: Exception) { } }; dismissTargetView = null; dismissTargetParams = null
         lifecycleOwner?.onStop(); lifecycleOwner?.onDestroy(); lifecycleOwner = null
@@ -405,12 +451,13 @@ fun DraggableFloatingMicButton(
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
     onClick: () -> Unit,
+    onDiscard: () -> Unit,
     onRetry: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val backgroundColor by animateColorAsState(when (state) { OverlayState.IDLE -> colorScheme.primaryContainer; OverlayState.RECORDING -> colorScheme.error; OverlayState.PROCESSING -> colorScheme.surfaceContainerHighest; OverlayState.SUCCESS -> colorScheme.primary; OverlayState.ERROR -> colorScheme.errorContainer }, tween(250), label = "bg_color")
-    val borderColor by animateColorAsState(when (state) { OverlayState.IDLE -> colorScheme.primary; OverlayState.RECORDING -> colorScheme.errorContainer; OverlayState.PROCESSING -> colorScheme.primary; OverlayState.SUCCESS -> colorScheme.onPrimary; OverlayState.ERROR -> colorScheme.error }, tween(250), label = "border_color")
-    val contentColor = when (state) { OverlayState.IDLE -> colorScheme.onPrimaryContainer; OverlayState.RECORDING -> colorScheme.onError; OverlayState.PROCESSING -> colorScheme.primary; OverlayState.SUCCESS -> colorScheme.onPrimary; OverlayState.ERROR -> colorScheme.onErrorContainer }
+    val backgroundColor by animateColorAsState(when (state) { OverlayState.IDLE -> colorScheme.primaryContainer; OverlayState.RECORDING -> colorScheme.error; OverlayState.PROCESSING -> colorScheme.surfaceContainerHighest; OverlayState.COPY, OverlayState.SUCCESS -> colorScheme.primary; OverlayState.ERROR -> colorScheme.errorContainer }, tween(250), label = "bg_color")
+    val borderColor by animateColorAsState(when (state) { OverlayState.IDLE -> colorScheme.primary; OverlayState.RECORDING -> colorScheme.errorContainer; OverlayState.PROCESSING -> colorScheme.primary; OverlayState.COPY, OverlayState.SUCCESS -> colorScheme.onPrimary; OverlayState.ERROR -> colorScheme.error }, tween(250), label = "border_color")
+    val contentColor = when (state) { OverlayState.IDLE -> colorScheme.onPrimaryContainer; OverlayState.RECORDING -> colorScheme.onError; OverlayState.PROCESSING -> colorScheme.primary; OverlayState.COPY, OverlayState.SUCCESS -> colorScheme.onPrimary; OverlayState.ERROR -> colorScheme.onErrorContainer }
     val cooldownActive = cooldownSeconds > 0
 
     Row(
@@ -422,7 +469,7 @@ fun DraggableFloatingMicButton(
         Box(modifier = Modifier.size(60.dp), contentAlignment = Alignment.Center) {
             if (state == OverlayState.RECORDING) RecordingPulse(colorScheme)
             Box(
-                modifier = Modifier.size(56.dp).shadow(if (state == OverlayState.RECORDING) 12.dp else 6.dp, CircleShape, spotColor = if (state == OverlayState.RECORDING) colorScheme.error else colorScheme.primary).clip(CircleShape).background(backgroundColor).border(2.dp, borderColor, CircleShape).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = !cooldownActive, onClick = onClick),
+                modifier = Modifier.size(56.dp).shadow(if (state == OverlayState.RECORDING) 12.dp else 6.dp, CircleShape, spotColor = if (state == OverlayState.RECORDING) colorScheme.error else colorScheme.primary).clip(CircleShape).background(backgroundColor).border(2.dp, borderColor, CircleShape).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = !cooldownActive || state != OverlayState.IDLE, onClick = onClick),
                 contentAlignment = Alignment.Center
             ) {
                 AnimatedContent(targetState = state, transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) }, label = "state_icon") { targetState ->
@@ -430,6 +477,7 @@ fun DraggableFloatingMicButton(
                         OverlayState.IDLE -> Icon(Icons.Rounded.Mic, "AuraVoice Mic", tint = contentColor, modifier = Modifier.size(26.dp))
                         OverlayState.RECORDING -> Icon(Icons.Rounded.Stop, "Stop Recording", tint = contentColor, modifier = Modifier.size(26.dp))
                         OverlayState.PROCESSING -> CircularProgressIndicator(Modifier.size(26.dp), color = colorScheme.primary, strokeWidth = 2.5.dp, strokeCap = StrokeCap.Round)
+                        OverlayState.COPY -> androidx.compose.material3.Text("Copy")
                         OverlayState.SUCCESS -> Icon(Icons.Rounded.Check, "Text Injected", tint = contentColor, modifier = Modifier.size(28.dp))
                         OverlayState.ERROR -> Icon(Icons.Rounded.ErrorOutline, "Error", tint = contentColor, modifier = Modifier.size(26.dp))
                     }
@@ -437,6 +485,11 @@ fun DraggableFloatingMicButton(
             }
         }
 
+        if (state == OverlayState.COPY || (state == OverlayState.ERROR && canRetry)) {
+            androidx.compose.material3.FilledTonalButton(onClick = onDiscard) {
+                androidx.compose.material3.Text("Discard")
+            }
+        }
         if (cooldownActive) {
             androidx.compose.material3.Surface(shape = CircleShape, color = colorScheme.surfaceContainerHighest, contentColor = colorScheme.onSurface, tonalElevation = 3.dp) {
                 androidx.compose.material3.Text("${cooldownSeconds}s", modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium)

@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.example.data.DiagnosticLog
 import com.example.data.SecurePreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class AudioCaptureEngine(private val context: Context) {
@@ -32,7 +34,7 @@ class AudioCaptureEngine(private val context: Context) {
      */
     @Synchronized
     fun startRecording(): Result<File> {
-        if (isRecording) stopRecording()
+        if (isRecording) return Result.failure(IllegalStateException("Recording already active"))
 
         val requestOpus = SecurePreferences(context).isExperimentalOpusEnabled() &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -57,8 +59,7 @@ class AudioCaptureEngine(private val context: Context) {
 
     private fun startWithFormat(useOpus: Boolean): Result<File> {
         val extension = if (useOpus) "ogg" else "m4a"
-        val file = File(context.cacheDir, "voflow_audio_${System.currentTimeMillis()}.$extension")
-        file.delete()
+        val file = File.createTempFile("voflow_audio_", ".$extension", context.cacheDir)
         outputFile = file
 
         val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -104,49 +105,22 @@ class AudioCaptureEngine(private val context: Context) {
         return Result.success(file)
     }
 
-    /**
-     * Stops audio capture and returns the generated m4a or Ogg file.
-     * Keeps a minimum recording duration so MediaRecorder can flush encoded frames.
-     */
+    suspend fun stopRecording(): File? = withContext(Dispatchers.IO) {
+        finishRecording()
+    }
+
     @Synchronized
-    fun stopRecording(): File? {
-        if (!isRecording) return null
-
+    private fun finishRecording(): File? {
+        val recorder = mediaRecorder ?: return null
         return try {
-            val elapsedMs = SystemClock.elapsedRealtime() - recordingStartTimeMs
-            // MediaRecorder requires at least ~500ms of recorded data, otherwise stop() throws
-            if (elapsedMs < 600) {
-                val sleepNeeded = 600 - elapsedMs
-                try {
-                    Thread.sleep(sleepNeeded)
-                } catch (ignored: InterruptedException) {
-                }
-            }
-
-            mediaRecorder?.apply {
-                try {
-                    stop()
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "MediaRecorder stop called prematurely or failed", e)
-                }
-                release()
-            }
-            isRecording = false
-            mediaRecorder = null
-
-            lastRecordingDurationMs = elapsedMs.coerceAtLeast(600L)
-            val file = outputFile
-            if (file != null && file.exists() && file.length() > 0) {
-                Log.d(TAG, "Recording completed. File: ${file.name}, Size: ${file.length()} bytes")
-                file
-            } else {
-                Log.w(TAG, "Recording stopped but output file is empty (0 bytes) or missing")
-                null
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error stopping audio recorder", e)
-            cleanup()
+            recorder.stop()
+            lastRecordingDurationMs = SystemClock.elapsedRealtime() - recordingStartTimeMs
+            outputFile?.takeIf { it.length() > 0 }?.also { outputFile = null }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Recorder could not finalize the clip")
             null
+        } finally {
+            cleanup()
         }
     }
 
