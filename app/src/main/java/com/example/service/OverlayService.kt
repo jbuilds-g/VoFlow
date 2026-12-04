@@ -228,6 +228,7 @@ class OverlayService : Service() {
                         canRetry = canRetry,
                         canCopy = transcript != null,
                         onCopy = ::copyTranscript,
+                        onInsert = ::insertPendingTranscript,
                         cooldownSeconds = cooldownSeconds,
                         onDragStart = { beginOverlayDrag() },
                         onDragDelta = { dx, dy ->
@@ -316,6 +317,19 @@ class OverlayService : Service() {
             OverlayState.COPY -> copyTranscript()
             OverlayState.SUCCESS -> Unit
             OverlayState.ERROR -> discardResult()
+        }
+    }
+
+    private fun insertPendingTranscript() {
+        if (_overlayState.value != OverlayState.COPY) return
+        val text = pendingTranscript.value ?: return
+        val service = AuraAccessibilityService.instance
+        service?.captureEditor()
+        if (service?.insertInCapturedEditor(text) == true) {
+            _overlayState.value = OverlayState.IDLE
+            applyVisibilityRules()
+        } else {
+            Toast.makeText(this, "Tap the text field, then tap Insert again.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -454,6 +468,7 @@ fun DraggableFloatingMicButton(
     canRetry: Boolean,
     canCopy: Boolean,
     onCopy: () -> Unit,
+    onInsert: () -> Unit,
     cooldownSeconds: Int,
     onDragStart: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
@@ -494,6 +509,11 @@ fun DraggableFloatingMicButton(
             }
         }
 
+        if (state == OverlayState.COPY) {
+            androidx.compose.material3.FilledTonalButton(onClick = onInsert) {
+                androidx.compose.material3.Text("Insert")
+            }
+        }
         if (canCopy && (state == OverlayState.SUCCESS || state == OverlayState.IDLE)) {
             androidx.compose.material3.FilledTonalButton(onClick = onCopy) {
                 androidx.compose.material3.Text("Copy")

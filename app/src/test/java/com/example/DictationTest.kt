@@ -10,6 +10,7 @@ import com.example.data.SecurePreferences
 import com.example.service.AuraAccessibilityService
 import com.example.service.SelectionEdit
 import com.example.service.selectionEdit
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,65 @@ class DictationTest {
         assertEquals("I was going to call.", com.example.data.cleanSmartRestarts("I was going to, I was going to call."))
         val deliberate = "It was very, very good. What I had had mattered."
         assertEquals(deliberate, com.example.data.cleanSmartRestarts(deliberate))
+    }
+
+    @Test fun smartEditsTheDraftAndVerbatimSkipsEditing() = runTest {
+        val draft = "Um, send it to us. Send it to us tomorrow."
+        val polished = "Send it to us tomorrow."
+        val requests = mutableListOf<okhttp3.Request>()
+        val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests.add(request)
+            val isEdit = request.header("x-goog-api-key") != null
+            if (isEdit) {
+                val body = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+                assertTrue(body.contains(draft))
+                assertFalse(body.contains("inline_data"))
+            }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body(org.json.JSONObject()
+                    .put("text", if (isEdit) polished else draft).toString().toResponseBody()).build()
+        }.build())
+        val clip = File.createTempFile("audio", ".m4a")
+        try {
+            clip.writeBytes(byteArrayOf(1))
+            val model = "gemini-3.5-transcribe"
+            assertEquals(polished, client.transcribeAudio("key", clip, "smart", model).getOrThrow())
+            assertEquals(2, requests.size)
+            assertEquals(draft, client.transcribeAudio("key", clip, "verbatim", model).getOrThrow())
+            assertEquals(3, requests.size)
+        } finally {
+            clip.delete()
+        }
+    }
+
+    @Config(sdk = [33])
+    @Test fun richEditorReceivesImeCommitAfterItsOwnSubtreeRefresh() {
+        val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
+        val root = mock(AccessibilityNodeInfo::class.java)
+        val field = mock(AccessibilityNodeInfo::class.java)
+        val ime = mock(android.accessibilityservice.InputMethod::class.java)
+        val connection = mock(android.accessibilityservice.InputMethod.AccessibilityInputConnection::class.java)
+        val info = android.view.inputmethod.EditorInfo().apply { packageName = "chat.app" }
+        doReturn(ime).`when`(service).inputMethod
+        `when`(ime.currentInputEditorInfo).thenReturn(info)
+        `when`(ime.currentInputConnection).thenReturn(connection)
+        doReturn(root).`when`(service).rootInActiveWindow
+        `when`(root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)).thenReturn(field)
+        `when`(field.isEditable).thenReturn(true)
+        `when`(field.isEnabled).thenReturn(true)
+        `when`(field.isFocused).thenReturn(true)
+        `when`(field.isVisibleToUser).thenReturn(true)
+        `when`(field.refresh()).thenReturn(true)
+        `when`(field.packageName).thenReturn("chat.app")
+        service.captureEditor()
+        val event = mock(AccessibilityEvent::class.java)
+        `when`(event.source).thenReturn(field)
+        `when`(event.eventType).thenReturn(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        `when`(event.contentChangeTypes).thenReturn(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
+        service.onAccessibilityEvent(event)
+        assertTrue(service.insertInCapturedEditor("hello"))
+        verify(connection).commitText("hello", 1, null)
     }
 
     @Test fun editorTextRefreshAllowsInsertion() = verifyEditorChange(benign = true)

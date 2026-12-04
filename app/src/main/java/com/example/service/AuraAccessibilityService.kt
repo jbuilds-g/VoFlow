@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
+import android.view.inputmethod.EditorInfo
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
@@ -71,6 +73,7 @@ class AuraAccessibilityService : AccessibilityService() {
         info.flags = info.flags or
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        if (Build.VERSION.SDK_INT >= 33) info.flags = info.flags or AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         serviceInfo = info
 
@@ -85,7 +88,7 @@ class AuraAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val editor = capturedEditor
-        if (editor != null && invalidatesEditor(event, editor.node)) capturedEditor = null
+        if (editor != null && invalidatesEditor(event, editor)) capturedEditor = null
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -94,7 +97,8 @@ class AuraAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun invalidatesEditor(event: AccessibilityEvent, editor: AccessibilityNodeInfo): Boolean {
+    private fun invalidatesEditor(event: AccessibilityEvent, capture: Editor): Boolean {
+        val editor = capture.node
         val source = event.source
         if (event.windowId != editor.windowId) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return false
@@ -114,7 +118,15 @@ class AuraAccessibilityService : AccessibilityService() {
                 val editorUpdates = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or
                     AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION or
                     AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
-                source != editor || change == 0 || (change and editorUpdates.inv()) != 0
+                if (change != 0 && (change and editorUpdates.inv()) == 0 && source != null) {
+                    // Text inside the composer and cosmetic updates elsewhere do not replace the editor.
+                    source != editor && change != AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+                } else {
+                    // Some editors report their own refresh as an unspecified or subtree change.
+                    // Only keep that node when Android still owns the very same input session.
+                    source != editor || (change != 0 && change != AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) ||
+                        !sameInputSession(capture)
+                }
             }
             else -> true
         }
@@ -158,11 +170,12 @@ class AuraAccessibilityService : AccessibilityService() {
         }
     }
 
-    private data class Editor(val node: AccessibilityNodeInfo, val windowTitle: String?)
+    private data class Editor(val node: AccessibilityNodeInfo, val windowTitle: String?, val input: EditorInfo?)
 
     private var capturedEditor: Editor? = null
 
-    private fun focusedEditor() = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    private fun focusedEditor() = (rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        ?: findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
         ?.takeIf { it.isEditable && it.isFocused && it.isEnabled && !it.isPassword && it.isVisibleToUser }
 
     fun clearCapturedEditor() {
@@ -170,18 +183,39 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     fun captureEditor() {
-        capturedEditor = focusedEditor()?.let { Editor(it, it.window?.title?.toString()) }
+        capturedEditor = focusedEditor()?.let { node ->
+            val input = if (Build.VERSION.SDK_INT >= 33) inputMethod?.currentInputEditorInfo else null
+            Editor(node, node.window?.title?.toString(), input?.takeIf { it.packageName == node.packageName?.toString() })
+        }
     }
+
+    private fun sameInputSession(editor: Editor): Boolean =
+        Build.VERSION.SDK_INT >= 33 && editor.input != null && inputMethod?.currentInputEditorInfo === editor.input
 
     fun insertInCapturedEditor(newText: String): Boolean {
         val expected = capturedEditor ?: return false
         capturedEditor = null
         val node = focusedEditor() ?: return false
+        if (expected.input != null && !sameInputSession(expected)) return false
         if (!node.refresh() || !node.isFocused || !node.isEditable || node.isPassword ||
             node != expected.node || node.windowId != expected.node.windowId ||
             node.window?.title?.toString() != expected.windowTitle ||
             node.packageName == null || node.packageName != expected.node.packageName ||
             node.viewIdResourceName != expected.node.viewIdResourceName) return false
+
+        // IME commit works with rich editors that do not implement ACTION_SET_TEXT or
+        // expose selection offsets. Android applies it at the current selection.
+        if (Build.VERSION.SDK_INT >= 33 && expected.input != null) {
+            val connection = inputMethod?.currentInputConnection
+            if (connection != null) {
+                val previous = node.text.orEmpty()
+                val append = !node.isShowingHintText && previous.isNotEmpty() &&
+                    node.textSelectionStart == previous.length && node.textSelectionEnd == previous.length &&
+                    !previous.last().isWhitespace()
+                connection.commitText(if (append) " $newText" else newText, 1, null)
+                return true
+            }
+        }
 
         val showingHint = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
             node.isShowingHintText
