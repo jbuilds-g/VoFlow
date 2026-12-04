@@ -31,12 +31,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,15 +106,15 @@ class MainActivity : ComponentActivity() {
                     containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) }
                 ) { innerPadding ->
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = 76.dp)
+                                .fillMaxWidth()
+                                .weight(1f)
                         ) {
                             when (selectedDestination) {
                                 AppDestination.SETTINGS -> SettingsScreen(
@@ -172,7 +170,7 @@ class MainActivity : ComponentActivity() {
                         AppBottomNavigation(
                             selectedDestination = selectedDestination,
                             onDestinationSelected = { selectedDestination = it },
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
                         )
                     }
                 }
@@ -199,21 +197,20 @@ private fun AppBottomNavigation(
 
     Surface(
         modifier = modifier
-            .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 7.dp)
             .widthIn(max = 420.dp)
-            .wrapContentWidth(),
+            .fillMaxWidth(),
         color = colorScheme.surfaceContainerHigh,
         border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outlineVariant),
         tonalElevation = 3.dp,
         shadowElevation = 10.dp,
-        shape = RoundedCornerShape(28.dp)
+        shape = CircleShape
     ) {
         Row(
             modifier = Modifier
-                .wrapContentWidth()
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             AppDestination.entries.forEach { destination ->
@@ -257,8 +254,8 @@ private fun ExpressivePillNavItem(
 
     Surface(
         modifier = Modifier
-            .height(44.dp)
-            .wrapContentWidth()
+            .height(52.dp)
+            .widthIn(min = 56.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -285,7 +282,7 @@ private fun ExpressivePillNavItem(
                     AppDestination.SETTINGS -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
                 },
                 contentDescription = destination.label,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
             AnimatedVisibility(
                 visible = selected,
