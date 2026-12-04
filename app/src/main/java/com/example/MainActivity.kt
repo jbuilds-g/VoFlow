@@ -152,6 +152,8 @@ class MainActivity : ComponentActivity() {
                                     uiState = uiState,
                                     onToggleOverlay = { viewModel.toggleOverlayService(it) },
                                     onStartSandboxRecording = { if (!uiState.hasAudioPermission) audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO) else viewModel.startSandboxRecording() },
+                                    onRetrySandbox = viewModel::retrySandbox,
+                                    onDiscardSandbox = viewModel::discardSandbox,
                                     onStopSandboxRecording = { viewModel.stopSandboxRecording() },
                                     onSandboxTextChange = { viewModel.updateSandboxText(it) },
                                     onClearSandboxText = { viewModel.clearSandboxText() },

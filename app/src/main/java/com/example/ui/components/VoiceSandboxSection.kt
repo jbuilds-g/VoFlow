@@ -54,6 +54,9 @@ fun VoiceSandboxSection(
     transcribedText: String,
     onTranscribedTextChange: (String) -> Unit,
     onStartRecording: () -> Unit,
+    canRetry: Boolean,
+    onRetry: () -> Unit,
+    onDiscard: () -> Unit,
     onStopRecording: () -> Unit,
     onClearText: () -> Unit,
     onCopyText: () -> Unit,
@@ -248,6 +251,13 @@ fun VoiceSandboxSection(
                 DictationProcessingSkeleton()
             }
 
+            if (canRetry) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onRetry) { Text("Retry") }
+                    androidx.compose.material3.TextButton(onClick = onDiscard) { Text("Discard") }
+                }
+            }
+
             // Bottom Actions Row: Mic Button + Copy + Clear
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -267,7 +277,7 @@ fun VoiceSandboxSection(
                         containerColor = if (isRecording) colorScheme.error else colorScheme.primary,
                         contentColor = if (isRecording) colorScheme.onError else colorScheme.onPrimary
                     ),
-                    enabled = !isProcessing
+                    enabled = !isProcessing && !canRetry
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

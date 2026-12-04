@@ -1,0 +1,115 @@
+package com.example
+
+import android.app.Application
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.core.app.ApplicationProvider
+import com.example.audio.AudioCaptureEngine
+import com.example.data.GeminiApiClient
+import com.example.data.SecurePreferences
+import com.example.service.AuraAccessibilityService
+import com.example.service.SelectionEdit
+import com.example.service.selectionEdit
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.Mockito.*
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = Application::class)
+@OptIn(ExperimentalCoroutinesApi::class)
+class DictationTest {
+    @Test fun selectionPreservesSurroundingTextAndCaret() {
+        assertEquals(SelectionEdit("a🦊z", 3), selectionEdit("aXXz", 3, 1, "🦊"))
+        assertEquals(SelectionEdit("aXb", 2), selectionEdit("ab", 1, 1, "X"))
+        assertNull(selectionEdit("draft", -1, -1, "X"))
+    }
+
+    @Test fun chatChangeInvalidatesEvenAReusedEditorNode() {
+        val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
+        val root = mock(AccessibilityNodeInfo::class.java)
+        val field = mock(AccessibilityNodeInfo::class.java)
+        doReturn(root).`when`(service).rootInActiveWindow
+        `when`(root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)).thenReturn(field)
+        `when`(field.isEditable).thenReturn(true)
+        `when`(field.isEnabled).thenReturn(true)
+        `when`(field.isFocused).thenReturn(true)
+        `when`(field.isVisibleToUser).thenReturn(true)
+        `when`(field.packageName).thenReturn("chat.app")
+        `when`(field.windowId).thenReturn(7)
+        service.captureEditor()
+        val change = mock(AccessibilityEvent::class.java)
+        `when`(change.windowId).thenReturn(7)
+        `when`(change.eventType).thenReturn(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        service.onAccessibilityEvent(change)
+        assertFalse(service.insertInCapturedEditor("private"))
+        verify(root, times(1)).findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    }
+
+    @Test fun failedStopDiscardsEvenANonemptyFile() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val engine = AudioCaptureEngine(app)
+        val recorder = mock(android.media.MediaRecorder::class.java)
+        val clip = File.createTempFile("partial", ".m4a", app.cacheDir)
+        clip.writeBytes(byteArrayOf(1, 2, 3))
+        val caller = Thread.currentThread()
+        doAnswer {
+            assertNotSame(caller, Thread.currentThread())
+            throw RuntimeException("No valid frames")
+        }.`when`(recorder).stop()
+        org.robolectric.util.ReflectionHelpers.setField(engine, "mediaRecorder", recorder)
+        org.robolectric.util.ReflectionHelpers.setField(engine, "outputFile", clip)
+        assertNull(engine.stopRecording())
+        verify(recorder).release()
+        assertFalse(clip.exists())
+    }
+
+    @Test fun doubleStopAndNetworkRetryUseOneRecording() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val clip = File.createTempFile("dictation", ".m4a", app.cacheDir)
+        try {
+            clip.writeText("same encoded bytes")
+            val recorder = mock(AudioCaptureEngine::class.java)
+            val client = mock(GeminiApiClient::class.java)
+            val prefs = mock(SecurePreferences::class.java)
+            `when`(prefs.getApiKey()).thenReturn("test-key")
+            `when`(prefs.getSelectedModel()).thenReturn("model")
+            `when`(prefs.getTranscriptionMode()).thenReturn("smart")
+            `when`(recorder.startRecording()).thenReturn(Result.success(clip))
+            `when`(recorder.stopRecording()).thenReturn(clip)
+            `when`(client.transcribeAudio("test-key", clip, "smart", "model"))
+                .thenReturn(Result.failure(IOException("offline")), Result.success("hello"))
+            `when`(client.resolveModel("model")).thenReturn("model")
+            val model = MainViewModel(app, client, recorder, prefs)
+            model.startSandboxRecording()
+            model.stopSandboxRecording()
+            model.stopSandboxRecording()
+            runCurrent()
+            assertTrue(model.uiState.value.canRetrySandbox)
+            assertEquals("same encoded bytes", clip.readText())
+            model.retrySandbox()
+            model.retrySandbox()
+            runCurrent()
+            verify(recorder).startRecording()
+            verify(recorder).stopRecording()
+            verify(client, times(2)).transcribeAudio("test-key", clip, "smart", "model")
+            assertEquals("hello", model.uiState.value.sandboxTranscribedText)
+            assertFalse(clip.exists())
+        } finally {
+            clip.delete()
+            Dispatchers.resetMain()
+        }
+    }
+}

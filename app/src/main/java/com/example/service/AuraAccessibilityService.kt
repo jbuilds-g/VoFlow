@@ -2,19 +2,14 @@ package com.example.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Rect
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,7 +65,8 @@ class AuraAccessibilityService : AccessibilityService() {
 
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.eventTypes = AccessibilityEvent.TYPE_VIEW_FOCUSED or
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        info.notificationTimeout = 0
         info.flags = info.flags or
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                 AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -87,6 +83,12 @@ class AuraAccessibilityService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        val editor = capturedEditor
+        if (editor != null && (event.windowId == editor.node.windowId ||
+                event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+            // A chat can reuse the same window and EditText when its content changes.
+            capturedEditor = null
+        }
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -121,6 +123,7 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        capturedEditor = null
         Log.w(TAG, "AuraAccessibilityService interrupted.")
     }
 
@@ -132,98 +135,45 @@ class AuraAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * Injects or appends the transcribed string into the active focused text field.
-     * APPEND BEHAVIOR: Retrieves existing text from focusedNode.text. If non-empty,
-     * appends a space + new transcribed text so previous text is preserved.
-     * FALLBACK BEHAVIOR: If no field is focused, copies text to ClipboardManager and shows a Toast.
-     */
-    fun injectOrAppendTranscribedText(newText: String): InjectionResult {
-        if (newText.isBlank()) return InjectionResult.Empty
+    private data class Editor(val node: AccessibilityNodeInfo, val windowTitle: String?)
 
-        val root = rootInActiveWindow
-        val targetNode: AccessibilityNodeInfo? = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            ?: findFirstEditableNode(root)
+    private var capturedEditor: Editor? = null
 
-        if (targetNode != null) {
-            val rawExistingText = targetNode.text?.toString() ?: ""
-            val hintText = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                targetNode.hintText?.toString()
-            } else {
-                null
-            }
-            val existingText = when {
-                rawExistingText.isBlank() -> ""
-                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
-                        targetNode.isShowingHintText -> ""
-                !hintText.isNullOrBlank() && rawExistingText == hintText -> ""
-                else -> rawExistingText
-            }
+    private fun focusedEditor() = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        ?.takeIf { it.isEditable && it.isFocused && it.isEnabled && !it.isPassword && it.isVisibleToUser }
 
-            if (rawExistingText.isNotBlank() && existingText.isBlank()) {
-                Log.d(TAG, "Ignoring placeholder/hint text during dictation injection: \"$rawExistingText\"")
-            }
-
-            val combinedText = if (existingText.isNotBlank()) {
-                if (existingText.endsWith(" ") || existingText.endsWith("\n")) {
-                    "$existingText$newText"
-                } else {
-                    "$existingText $newText"
-                }
-            } else {
-                newText
-            }
-
-            val arguments = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, combinedText)
-            }
-
-            val success = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
-            if (success) {
-                Log.d(TAG, "Smart append successful! Combined length: ${combinedText.length}")
-                return InjectionResult.Appended(wasAppended = existingText.isNotBlank())
-            }
-
-            // Fallback to paste if ACTION_SET_TEXT is rejected by the target node
-            copyToClipboard(newText)
-            val pasteSuccess = targetNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            if (pasteSuccess) {
-                Log.d(TAG, "Appended text via ACTION_PASTE.")
-                return InjectionResult.PastedViaClipboard
-            }
-        }
-
-        // FALLBACK BEHAVIOR: No input field focused -> Copy to clipboard & show system Toast
-        copyToClipboard(newText)
-        Handler(Looper.getMainLooper()).post {
-            Toast.makeText(this, "Text copied to clipboard", Toast.LENGTH_SHORT).show()
-        }
-        return InjectionResult.CopiedToClipboardFallback
+    fun clearCapturedEditor() {
+        capturedEditor = null
     }
 
-    private fun findFirstEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        if (node == null) return null
-        if (node.isEditable && node.isFocused) return node
-        if (node.isEditable) return node
+    fun captureEditor() {
+        capturedEditor = focusedEditor()?.let { Editor(it, it.window?.title?.toString()) }
+    }
 
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i)
-            val match = findFirstEditableNode(child)
-            if (match != null) return match
+    fun insertInCapturedEditor(newText: String): Boolean {
+        val expected = capturedEditor ?: return false
+        capturedEditor = null
+        val node = focusedEditor() ?: return false
+        if (!node.refresh() || !node.isFocused || !node.isEditable || node.isPassword ||
+            node != expected.node || node.windowId != expected.node.windowId ||
+            node.window?.title?.toString() != expected.windowTitle ||
+            node.packageName == null || node.packageName != expected.node.packageName ||
+            node.viewIdResourceName != expected.node.viewIdResourceName) return false
+
+        val showingHint = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            node.isShowingHintText
+        val text = if (showingHint) "" else node.text?.toString().orEmpty()
+        val edit = selectionEdit(text, node.textSelectionStart, node.textSelectionEnd, newText)
+            ?: return false
+        val inserted = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.text)
+        })
+        if (inserted) {
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, edit.cursor)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, edit.cursor)
+            })
         }
-        return null
-    }
-
-    private fun copyToClipboard(text: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("AuraVoice Dictation", text)
-        clipboard.setPrimaryClip(clip)
-    }
-
-    sealed interface InjectionResult {
-        data class Appended(val wasAppended: Boolean) : InjectionResult
-        data object PastedViaClipboard : InjectionResult
-        data object CopiedToClipboardFallback : InjectionResult
-        data object Empty : InjectionResult
+        return inserted
     }
 }
