@@ -74,13 +74,23 @@ class DictationTest {
         }
     }
 
-    @Config(sdk = [33])
+    @org.robolectric.annotation.Implements(android.accessibilityservice.InputMethod.AccessibilityInputConnection::class, minSdk = 33)
+    class ConnectionShadow {
+        var committedText: CharSequence? = null
+
+        @org.robolectric.annotation.Implementation
+        fun commitText(text: CharSequence, newCursorPosition: Int, attributes: android.view.inputmethod.TextAttribute?) {
+            committedText = text
+        }
+    }
+
+    @Config(sdk = [33], shadows = [ConnectionShadow::class])
     @Test fun richEditorReceivesImeCommitAfterItsOwnSubtreeRefresh() {
         val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
         val root = mock(AccessibilityNodeInfo::class.java)
         val field = mock(AccessibilityNodeInfo::class.java)
         val ime = mock(android.accessibilityservice.InputMethod::class.java)
-        val connection = mock(android.accessibilityservice.InputMethod.AccessibilityInputConnection::class.java)
+        val connection = org.robolectric.shadow.api.Shadow.newInstanceOf(android.accessibilityservice.InputMethod.AccessibilityInputConnection::class.java)
         val info = android.view.inputmethod.EditorInfo().apply { packageName = "chat.app" }
         doReturn(ime).`when`(service).inputMethod
         `when`(ime.currentInputEditorInfo).thenReturn(info)
@@ -100,7 +110,7 @@ class DictationTest {
         `when`(event.contentChangeTypes).thenReturn(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
         service.onAccessibilityEvent(event)
         assertTrue(service.insertInCapturedEditor("hello"))
-        verify(connection).commitText("hello", 1, null)
+        assertEquals("hello", org.robolectric.shadow.api.Shadow.extract<ConnectionShadow>(connection).committedText)
     }
 
     @Test fun editorTextRefreshAllowsInsertion() = verifyEditorChange(benign = true)

@@ -208,7 +208,7 @@ class AuraAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT >= 33 && expected.input != null) {
             val connection = inputMethod?.currentInputConnection
             if (connection != null) {
-                val previous = node.text.orEmpty()
+                val previous = node.text ?: ""
                 val append = !node.isShowingHintText && previous.isNotEmpty() &&
                     node.textSelectionStart == previous.length && node.textSelectionEnd == previous.length &&
                     !previous.last().isWhitespace()
