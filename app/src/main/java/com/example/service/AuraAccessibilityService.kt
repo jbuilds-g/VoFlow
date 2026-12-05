@@ -2,6 +2,7 @@ package com.example.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import com.example.data.DiagnosticLog
 import android.content.Context
 import android.graphics.Rect
 import android.os.Build
@@ -88,7 +89,10 @@ class AuraAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val editor = capturedEditor
-        if (editor != null && invalidatesEditor(event, editor)) capturedEditor = null
+        if (editor != null && invalidatesEditor(event, editor)) {
+            DiagnosticLog.add("Dictation target changed (event ${event.eventType}, change ${event.contentChangeTypes})")
+            capturedEditor = null
+        }
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -103,7 +107,12 @@ class AuraAccessibilityService : AccessibilityService() {
         if (event.windowId != editor.windowId) {
             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return false
             // The keyboard and floating mic can announce changes while the app retains input focus.
-            val type = source?.window?.type ?: windows.firstOrNull { it.id == event.windowId }?.type
+            val interactiveWindows = windows
+            // Touching the non-focusable mic can make its window accessibility-active.
+            // Input focus still belongs to the original application window.
+            if (interactiveWindows.any { it.id == editor.windowId && it.isFocused &&
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION }) return false
+            val type = source?.window?.type ?: interactiveWindows.firstOrNull { it.id == event.windowId }?.type
             if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
                 type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
                 (type == AccessibilityWindowInfo.TYPE_SYSTEM && event.packageName == packageName)) return false
@@ -122,10 +131,13 @@ class AuraAccessibilityService : AccessibilityService() {
                     // Text inside the composer and cosmetic updates elsewhere do not replace the editor.
                     source != editor && change != AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
                 } else {
-                    // Some editors report their own refresh as an unspecified or subtree change.
-                    // Only keep that node when Android still owns the very same input session.
-                    source != editor || (change != 0 && change != AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) ||
-                        !sameInputSession(capture)
+                    if (change != 0 && change != AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) return true
+                    // A refresh confined to the focused editor is common even without an IME session.
+                    if (source == editor) return focusedEditor() != editor
+                    // Containers can redraw the entire chat while the same named pane and editor remain.
+                    val pane = capture.pane ?: return true
+                    val focused = focusedEditor() ?: return true
+                    focused != editor || editorPane(focused) != pane
                 }
             }
             else -> true
@@ -133,14 +145,10 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     private fun checkFocusAndUpdateOverlay(event: AccessibilityEvent?) {
-        val sourceNode = event?.source
-        val root = rootInActiveWindow
-        val focusedNode = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-
-        val isEditable = (sourceNode != null && sourceNode.isEditable) ||
-                (focusedNode != null && focusedNode.isEditable)
-
-        OverlayService.updateEditableFocusState(isEditable)
+        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            lastFocusEventEditor = event.source?.takeIf { it.isEditable && it.isFocused && !it.isPassword }
+        }
+        OverlayService.updateEditableFocusState(focusedEditor() != null)
     }
 
     /**
@@ -159,6 +167,7 @@ class AuraAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         capturedEditor = null
+        lastFocusEventEditor = null
         Log.w(TAG, "AuraAccessibilityService interrupted.")
     }
 
@@ -170,13 +179,36 @@ class AuraAccessibilityService : AccessibilityService() {
         }
     }
 
-    private data class Editor(val node: AccessibilityNodeInfo, val windowTitle: String?, val input: EditorInfo?)
+    private data class Pane(val node: AccessibilityNodeInfo, val title: String)
+    private data class Editor(val node: AccessibilityNodeInfo, val windowTitle: String?, val input: EditorInfo?, val pane: Pane?)
+
+    private fun editorPane(node: AccessibilityNodeInfo): Pane? {
+        if (Build.VERSION.SDK_INT < 28) return null
+        var ancestor = node.parent
+        while (ancestor != null) {
+            val title = ancestor.paneTitle?.toString()
+            if (!title.isNullOrBlank()) return Pane(ancestor, title)
+            ancestor = ancestor.parent
+        }
+        return null
+    }
 
     private var capturedEditor: Editor? = null
+    private var lastFocusEventEditor: AccessibilityNodeInfo? = null
 
-    private fun focusedEditor() = (rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        ?: findFocus(AccessibilityNodeInfo.FOCUS_INPUT))
-        ?.takeIf { it.isEditable && it.isFocused && it.isEnabled && !it.isPassword && it.isVisibleToUser }
+    private fun focusedEditor(): AccessibilityNodeInfo? {
+        val appWindow = windows.singleOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }
+        val root = if (appWindow != null) appWindow.root else rootInActiveWindow
+        val node = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: lastFocusEventEditor?.takeIf {
+                it.windowId == (appWindow?.id ?: root?.windowId) && it.refresh()
+            }
+        return node?.takeIf {
+            (appWindow == null || it.windowId == appWindow.id) &&
+                it.isEditable && it.isFocused && it.isEnabled && !it.isPassword && it.isVisibleToUser
+        }
+    }
 
     fun clearCapturedEditor() {
         capturedEditor = null
@@ -185,27 +217,47 @@ class AuraAccessibilityService : AccessibilityService() {
     fun captureEditor() {
         capturedEditor = focusedEditor()?.let { node ->
             val input = if (Build.VERSION.SDK_INT >= 33) inputMethod?.currentInputEditorInfo else null
-            Editor(node, node.window?.title?.toString(), input?.takeIf { it.packageName == node.packageName?.toString() })
+            Editor(node, node.window?.title?.toString(), input?.takeIf { it.packageName == node.packageName?.toString() }, editorPane(node))
         }
+        if (capturedEditor == null) DiagnosticLog.add("No focused editable field at recording or insertion")
     }
 
     private fun sameInputSession(editor: Editor): Boolean =
         Build.VERSION.SDK_INT >= 33 && editor.input != null && inputMethod?.currentInputEditorInfo === editor.input
 
+    suspend fun deliverTranscription(text: String): Boolean {
+        // When the mic changes state Android can briefly return no focus or a stale node.
+        // Retry discovery of the original target only. A navigation event cancels the capture.
+        repeat(3) {
+            if (insertInCapturedEditor(text)) return true
+            if (capturedEditor == null) return false
+            kotlinx.coroutines.delay(100)
+        }
+        val inserted = insertInCapturedEditor(text)
+        capturedEditor = null
+        if (!inserted) DiagnosticLog.add("Automatic insertion could not verify the focused field")
+        return inserted
+    }
+
     fun insertInCapturedEditor(newText: String): Boolean {
         val expected = capturedEditor ?: return false
-        capturedEditor = null
         val node = focusedEditor() ?: return false
-        if (expected.input != null && !sameInputSession(expected)) return false
-        if (!node.refresh() || !node.isFocused || !node.isEditable || node.isPassword ||
+        if (!node.refresh()) return false
+        capturedEditor = null
+        if (!node.isFocused || !node.isEditable || node.isPassword ||
             node != expected.node || node.windowId != expected.node.windowId ||
             node.window?.title?.toString() != expected.windowTitle ||
             node.packageName == null || node.packageName != expected.node.packageName ||
-            node.viewIdResourceName != expected.node.viewIdResourceName) return false
+            node.viewIdResourceName != expected.node.viewIdResourceName || editorPane(node) != expected.pane) {
+            DiagnosticLog.add("Automatic insertion stopped because the editor identity changed")
+            return false
+        }
 
         // IME commit works with rich editors that do not implement ACTION_SET_TEXT or
         // expose selection offsets. Android applies it at the current selection.
-        if (Build.VERSION.SDK_INT >= 33 && expected.input != null) {
+        // A keyboard restart can replace EditorInfo even in the same verified field.
+        // Use the node action below when the original IME connection no longer applies.
+        if (Build.VERSION.SDK_INT >= 33 && sameInputSession(expected)) {
             val connection = inputMethod?.currentInputConnection
             if (connection != null) {
                 val previous = node.text ?: ""
@@ -221,7 +273,10 @@ class AuraAccessibilityService : AccessibilityService() {
             node.isShowingHintText
         val text = if (showingHint) "" else node.text?.toString().orEmpty()
         val edit = selectionEdit(text, node.textSelectionStart, node.textSelectionEnd, newText)
-            ?: return false
+        if (edit == null) {
+            DiagnosticLog.add("Editor did not expose a valid text selection")
+            return false
+        }
         val inserted = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.text)
         })
@@ -231,6 +286,7 @@ class AuraAccessibilityService : AccessibilityService() {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, edit.cursor)
             })
         }
+        if (!inserted) DiagnosticLog.add("Editor declined the set-text action")
         return inserted
     }
 }

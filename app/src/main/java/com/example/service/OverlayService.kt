@@ -419,7 +419,7 @@ class OverlayService : Service() {
             pendingTranscript.value = text
             val accessibilityService = AuraAccessibilityService.instance
             if (accessibilityService == null || accessibilityService !== recordingEditorService ||
-                !accessibilityService.insertInCapturedEditor(text)) {
+                !accessibilityService.deliverTranscription(text)) {
                 recordingFile = null
                 _canRetry.value = false
                 _overlayState.value = OverlayState.COPY

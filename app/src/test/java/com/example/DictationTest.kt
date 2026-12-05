@@ -95,6 +95,7 @@ class DictationTest {
         doReturn(ime).`when`(service).inputMethod
         `when`(ime.currentInputEditorInfo).thenReturn(info)
         `when`(ime.currentInputConnection).thenReturn(connection)
+        doReturn(emptyList<android.view.accessibility.AccessibilityWindowInfo>()).`when`(service).windows
         doReturn(root).`when`(service).rootInActiveWindow
         `when`(root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)).thenReturn(field)
         `when`(field.isEditable).thenReturn(true)
@@ -113,6 +114,42 @@ class DictationTest {
         assertEquals("hello", org.robolectric.shadow.api.Shadow.extract<ConnectionShadow>(connection).committedText)
     }
 
+    @Test fun micWindowAndEditorRedrawStillDeliverAutomatically() = runTest {
+        val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
+        val app = mock(android.view.accessibility.AccessibilityWindowInfo::class.java)
+        val root = mock(AccessibilityNodeInfo::class.java)
+        val field = mock(AccessibilityNodeInfo::class.java)
+        doReturn(listOf(app)).`when`(service).windows
+        // Accessibility-active root belongs to the mic. The app retains keyboard focus.
+        doReturn(mock(AccessibilityNodeInfo::class.java)).`when`(service).rootInActiveWindow
+        `when`(app.type).thenReturn(android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)
+        `when`(app.isFocused).thenReturn(true)
+        `when`(app.id).thenReturn(7)
+        `when`(app.root).thenReturn(root)
+        `when`(root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)).thenReturn(field)
+        `when`(field.windowId).thenReturn(7)
+        `when`(field.isEditable).thenReturn(true)
+        `when`(field.isEnabled).thenReturn(true)
+        `when`(field.isFocused).thenReturn(true)
+        `when`(field.isVisibleToUser).thenReturn(true)
+        `when`(field.packageName).thenReturn("chat.app")
+        `when`(field.refresh()).thenReturn(false, true)
+        `when`(field.performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())).thenReturn(true)
+        service.captureEditor()
+        val overlay = mock(AccessibilityEvent::class.java)
+        `when`(overlay.windowId).thenReturn(9)
+        `when`(overlay.eventType).thenReturn(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        service.onAccessibilityEvent(overlay)
+        val redraw = mock(AccessibilityEvent::class.java)
+        `when`(redraw.source).thenReturn(field)
+        `when`(redraw.windowId).thenReturn(7)
+        `when`(redraw.eventType).thenReturn(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        `when`(redraw.contentChangeTypes).thenReturn(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
+        service.onAccessibilityEvent(redraw)
+        assertTrue(service.deliverTranscription("hello"))
+        verify(field).performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())
+    }
+
     @Test fun editorTextRefreshAllowsInsertion() = verifyEditorChange(benign = true)
 
     @Test fun chatChangeInvalidatesEvenAReusedEditorNode() = verifyEditorChange(benign = false)
@@ -121,6 +158,7 @@ class DictationTest {
         val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
         val root = mock(AccessibilityNodeInfo::class.java)
         val field = mock(AccessibilityNodeInfo::class.java)
+        doReturn(emptyList<android.view.accessibility.AccessibilityWindowInfo>()).`when`(service).windows
         doReturn(root).`when`(service).rootInActiveWindow
         `when`(root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)).thenReturn(field)
         `when`(field.isEditable).thenReturn(true)
