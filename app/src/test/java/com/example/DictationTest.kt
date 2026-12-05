@@ -85,15 +85,18 @@ class DictationTest {
     }
 
     @Config(sdk = [33], shadows = [ConnectionShadow::class])
-    @Test fun richEditorReceivesImeCommitAfterItsOwnSubtreeRefresh() {
+    @Test fun richEditorAutomaticallyReceivesImeCommitAfterKeyboardRestartAndRedraw() = runTest {
         val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
         val root = mock(AccessibilityNodeInfo::class.java)
         val field = mock(AccessibilityNodeInfo::class.java)
         val ime = mock(android.accessibilityservice.InputMethod::class.java)
         val connection = org.robolectric.shadow.api.Shadow.newInstanceOf(android.accessibilityservice.InputMethod.AccessibilityInputConnection::class.java)
-        val info = android.view.inputmethod.EditorInfo().apply { packageName = "chat.app" }
+        fun editorInfo() = android.view.inputmethod.EditorInfo().apply {
+            packageName = "chat.app"
+            fieldId = 42
+        }
         doReturn(ime).`when`(service).inputMethod
-        `when`(ime.currentInputEditorInfo).thenReturn(info)
+        `when`(ime.currentInputEditorInfo).thenReturn(editorInfo(), editorInfo())
         `when`(ime.currentInputConnection).thenReturn(connection)
         doReturn(emptyList<android.view.accessibility.AccessibilityWindowInfo>()).`when`(service).windows
         doReturn(root).`when`(service).rootInActiveWindow
@@ -110,7 +113,7 @@ class DictationTest {
         `when`(event.eventType).thenReturn(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         `when`(event.contentChangeTypes).thenReturn(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
         service.onAccessibilityEvent(event)
-        assertTrue(service.insertInCapturedEditor("hello"))
+        assertTrue(service.deliverTranscription("hello"))
         assertEquals("hello", org.robolectric.shadow.api.Shadow.extract<ConnectionShadow>(connection).committedText)
     }
 

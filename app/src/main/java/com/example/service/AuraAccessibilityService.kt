@@ -222,8 +222,17 @@ class AuraAccessibilityService : AccessibilityService() {
         if (capturedEditor == null) DiagnosticLog.add("No focused editable field at recording or insertion")
     }
 
-    private fun sameInputSession(editor: Editor): Boolean =
-        Build.VERSION.SDK_INT >= 33 && editor.input != null && inputMethod?.currentInputEditorInfo === editor.input
+    private fun inputStillTargets(editor: Editor): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val original = editor.input ?: return false
+        val current = inputMethod?.currentInputEditorInfo ?: return false
+        if (current === original) return true
+        // A keyboard restart creates new EditorInfo even when the app, window and field
+        // remain focused. Require an explicit field identifier before using that connection.
+        if (current.packageName != original.packageName || current.fieldId != original.fieldId ||
+            current.fieldName != original.fieldName || current.inputType != original.inputType) return false
+        return original.fieldId > 0 || !original.fieldName.isNullOrBlank()
+    }
 
     suspend fun deliverTranscription(text: String): Boolean {
         // When the mic changes state Android can briefly return no focus or a stale node.
@@ -255,9 +264,7 @@ class AuraAccessibilityService : AccessibilityService() {
 
         // IME commit works with rich editors that do not implement ACTION_SET_TEXT or
         // expose selection offsets. Android applies it at the current selection.
-        // A keyboard restart can replace EditorInfo even in the same verified field.
-        // Use the node action below when the original IME connection no longer applies.
-        if (Build.VERSION.SDK_INT >= 33 && sameInputSession(expected)) {
+        if (Build.VERSION.SDK_INT >= 33 && inputStillTargets(expected)) {
             val connection = inputMethod?.currentInputConnection
             if (connection != null) {
                 val previous = node.text ?: ""
