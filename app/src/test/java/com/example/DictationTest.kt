@@ -31,6 +31,28 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class DictationTest {
+    @Test fun optionalCopyExpiresAndAnOldTimeoutCannotClearANewerPendingTake() {
+        val service = org.robolectric.Robolectric.buildService(com.example.service.OverlayService::class.java).get()
+        val pending = org.robolectric.util.ReflectionHelpers.getField<kotlinx.coroutines.flow.MutableStateFlow<String?>>(
+            service, "pendingTranscript"
+        )
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+
+        pending.value = "inserted"
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(service, "offerCopyAfterInsertion")
+        main.idleFor(4, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("inserted", pending.value)
+        main.idleFor(1, java.util.concurrent.TimeUnit.SECONDS)
+        assertNull(pending.value)
+
+        pending.value = "first take"
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(service, "offerCopyAfterInsertion")
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(service, "clearPendingTranscript")
+        pending.value = "awaiting insertion"
+        main.idleFor(6, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("awaiting insertion", pending.value)
+    }
+
     @Test fun selectionPreservesSurroundingTextAndCaret() {
         assertEquals(SelectionEdit("a🦊z", 3), selectionEdit("aXXz", 3, 1, "🦊"))
         assertEquals(SelectionEdit("aXb", 2), selectionEdit("ab", 1, 1, "X"))

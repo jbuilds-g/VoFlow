@@ -83,6 +83,7 @@ import com.example.data.QuotaCooldownController
 import com.example.data.SecurePreferences
 import com.example.data.TranscriptionHistory
 import com.example.ui.theme.MyApplicationTheme
+import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,6 +108,7 @@ enum class OverlayState {
 class OverlayService : Service() {
     companion object {
         private const val TAG = "OverlayService"
+        private const val COPY_TIMEOUT_MS = 5000
         private const val NOTIFICATION_ID = 1001
         private const val DISMISS_TARGET_SIZE_DP = 76
         private const val DISMISS_TARGET_BOTTOM_MARGIN_DP = 72
@@ -166,6 +168,8 @@ class OverlayService : Service() {
 
     private val geminiApiClient = GeminiApiClient()
     private val pendingTranscript = MutableStateFlow<String?>(null)
+    private val expireCopy = Runnable { pendingTranscript.value = null }
+
     private var recordingEditorService: AuraAccessibilityService? = null
     private var recordingFile: File? = null
     private var dismissTargetView: ComposeView? = null
@@ -294,7 +298,7 @@ class OverlayService : Service() {
         try { windowManager.updateViewLayout(target, params) } catch (e: Exception) { Log.w(TAG, "Failed positioning dismiss target", e) }
     }
     private fun hideDismissTarget() { _isOverDismissTarget.value = false; dismissTargetView?.visibility = View.GONE }
-    private fun dismissFloatingButton() { isFloatingButtonDismissed = true; _isOverDismissTarget.value = false; composeView?.visibility = View.GONE; startShakeDetection(); triggerHaptic(); Log.d(TAG, "Floating mic dismissed; shake detection enabled.") }
+    private fun dismissFloatingButton() { clearPendingTranscript(); isFloatingButtonDismissed = true; _isOverDismissTarget.value = false; composeView?.visibility = View.GONE; startShakeDetection(); triggerHaptic(); Log.d(TAG, "Floating mic dismissed; shake detection enabled.") }
     private fun restoreFloatingButton() { mainHandler.post { if (!isFloatingButtonDismissed) return@post; isFloatingButtonDismissed = false; shakePulseCount = 0; lastShakePulseAt = 0L; shakePeakActive = false; stopShakeDetection(); triggerHaptic(); applyVisibilityRules(); Log.d(TAG, "Floating mic restored by shake.") } }
     private fun startShakeDetection() { val sensor = shakeSensor ?: return; shakePulseCount = 0; lastShakePulseAt = 0L; shakePeakActive = false; try { sensorManager.registerListener(shakeListener, sensor, SensorManager.SENSOR_DELAY_GAME) } catch (e: Exception) { Log.e(TAG, "Failed to register shake sensor listener", e) } }
     private fun stopShakeDetection() { try { sensorManager.unregisterListener(shakeListener) } catch (e: Exception) { Log.w(TAG, "Failed to unregister shake sensor listener", e) }; shakePulseCount = 0; lastShakePulseAt = 0L; shakePeakActive = false }
@@ -304,6 +308,7 @@ class OverlayService : Service() {
             val view = composeView ?: return@post
             if (isFloatingButtonDismissed) { view.visibility = View.GONE; return@post }
             if (_overlayState.value != OverlayState.IDLE) { view.visibility = View.VISIBLE; return@post }
+            if (!_isEditableFocused.value) clearPendingTranscript()
             view.visibility = if (_isEditableFocused.value) View.VISIBLE else View.GONE
         }
     }
@@ -326,11 +331,25 @@ class OverlayService : Service() {
         val service = AuraAccessibilityService.instance
         service?.captureEditor()
         if (service?.insertInCapturedEditor(text) == true) {
+            offerCopyAfterInsertion()
             _overlayState.value = OverlayState.IDLE
             applyVisibilityRules()
         } else {
             Toast.makeText(this, "Tap the text field, then tap Insert again.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun clearPendingTranscript() {
+        mainHandler.removeCallbacks(expireCopy)
+        pendingTranscript.value = null
+    }
+
+    private fun offerCopyAfterInsertion() {
+        val timeout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val manager = getSystemService(AccessibilityManager::class.java)
+            manager?.getRecommendedTimeoutMillis(COPY_TIMEOUT_MS, AccessibilityManager.FLAG_CONTENT_CONTROLS) ?: COPY_TIMEOUT_MS
+        } else COPY_TIMEOUT_MS
+        mainHandler.postDelayed(expireCopy, timeout.toLong())
     }
 
     private fun copyTranscript() {
@@ -341,14 +360,14 @@ class OverlayService : Service() {
             putBoolean("android.content.extra.IS_SENSITIVE", true)
         }
         clipboard.setPrimaryClip(clip)
-        pendingTranscript.value = null
+        clearPendingTranscript()
         if (_overlayState.value == OverlayState.COPY) discardResult()
     }
 
     private fun discardResult() {
         recordingFile?.delete()
         recordingFile = null
-        pendingTranscript.value = null
+        clearPendingTranscript()
         recordingEditorService?.clearCapturedEditor()
         recordingEditorService = null
         _canRetry.value = false
@@ -365,7 +384,7 @@ class OverlayService : Service() {
     }
 
     private fun startRecording() {
-        pendingTranscript.value = null
+        clearPendingTranscript()
         recordingFile?.let { if (it.exists()) it.delete() }; recordingFile = null; _canRetry.value = false
         val apiKey = securePreferences.getApiKey()
         if (apiKey.isBlank()) {
@@ -426,6 +445,7 @@ class OverlayService : Service() {
                 applyVisibilityRules()
                 return
             }
+            offerCopyAfterInsertion()
             recordingFile = null; _canRetry.value = false; _overlayState.value = OverlayState.SUCCESS; delay(1200); _overlayState.value = OverlayState.IDLE; applyVisibilityRules()
         } else {
             val exception = result.exceptionOrNull()
@@ -448,6 +468,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        clearPendingTranscript()
         super.onDestroy()
         if (activeServiceInstance == this) activeServiceInstance = null
         _isServiceRunning.value = false; _overlayState.value = OverlayState.IDLE; serviceScope.cancel(); stopShakeDetection(); hideDismissTarget(); audioCaptureEngine.cancelRecording()
