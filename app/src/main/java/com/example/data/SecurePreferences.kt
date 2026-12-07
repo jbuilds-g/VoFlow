@@ -54,7 +54,6 @@ class SecurePreferences(context: Context) {
         private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"
         private const val KEY_SELECTED_MODEL = "selected_model"
         private const val KEY_EXPERIMENTAL_OPUS = "experimental_opus_enabled"
-        private const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     }
 
     fun getApiKey(): String = try {
@@ -99,8 +98,8 @@ class SecurePreferences(context: Context) {
     }
 
     fun getSelectedModel(): String {
-        val stored = prefs.getString(KEY_SELECTED_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL
-        return if (stored == "auto") DEFAULT_MODEL else stored
+        val stored = prefs.getString(KEY_SELECTED_MODEL, GeminiApiClient.DEFAULT_MODEL) ?: GeminiApiClient.DEFAULT_MODEL
+        return if (stored == "auto") GeminiApiClient.DEFAULT_MODEL else stored.removePrefix("models/")
     }
 
     fun setSelectedModel(model: String) {

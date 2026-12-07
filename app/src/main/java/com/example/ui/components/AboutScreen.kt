@@ -75,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DiagnosticLog
+import com.example.data.GeminiModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -90,7 +91,8 @@ fun SettingsScreen(
     isApiKeyValid: Boolean?,
     onValidateApiKey: () -> Unit,
     selectedModel: String,
-    availableModels: List<String>,
+    availableModels: List<GeminiModel>,
+    hasSavedApiKey: Boolean,
     onModelSelect: (String) -> Unit,
     transcriptionMode: String,
     onModeSelect: (String) -> Unit,
@@ -103,7 +105,7 @@ fun SettingsScreen(
     hasAccessibilityPermission: Boolean,
     isLoadingModels: Boolean,
     modelsLoadError: String?,
-    onRetryLoadModels: () -> Unit,
+    onRefreshModels: () -> Unit,
     onRequestAudioPermission: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestAccessibilityPermission: () -> Unit,
@@ -170,7 +172,8 @@ fun SettingsScreen(
                 models = availableModels,
                 isLoading = isLoadingModels,
                 loadError = modelsLoadError,
-                onRetry = onRetryLoadModels,
+                hasSavedApiKey = hasSavedApiKey,
+                onRefresh = onRefreshModels,
                 onModelSelect = onModelSelect,
                 modifier = Modifier.fillMaxWidth()
             )

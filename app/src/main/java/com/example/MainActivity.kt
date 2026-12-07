@@ -129,9 +129,10 @@ class MainActivity : ComponentActivity() {
                                     onValidateApiKey = { viewModel.validateAndSaveApiKey() },
                                     selectedModel = uiState.selectedModel,
                                     availableModels = uiState.availableModels,
+                                    hasSavedApiKey = uiState.hasValidApiKey,
                                     isLoadingModels = uiState.isLoadingModels,
                                     modelsLoadError = uiState.modelsLoadError,
-                                    onRetryLoadModels = { viewModel.loadAvailableModels(forceRefresh = true) },
+                                    onRefreshModels = viewModel::loadAvailableModels,
                                     onModelSelect = { viewModel.setSelectedModel(it) },
                                     transcriptionMode = uiState.transcriptionMode,
                                     onModeSelect = { viewModel.setTranscriptionMode(it) },
@@ -176,7 +177,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); viewModel.refreshPermissionStates(); if (viewModel.uiState.value.hasValidApiKey) viewModel.loadAvailableModels() }
+    override fun onResume() { super.onResume(); viewModel.refreshPermissionStates() }
 }
 
 private enum class AppDestination(val label: String) {

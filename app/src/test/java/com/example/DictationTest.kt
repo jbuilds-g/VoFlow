@@ -70,6 +70,48 @@ class DictationTest {
         assertEquals(deliberate, com.example.data.cleanSmartRestarts(deliberate))
     }
 
+    @Test fun modelCatalogFollowsPagesAndPicksUpNewModelsOnRefresh() = runTest {
+        val requests = mutableListOf<okhttp3.Request>()
+        val pageToken = "next+/= page"
+        var newerModelReleased = false
+        fun model(id: String, name: String = id, method: String = "generateContent") =
+            org.json.JSONObject()
+                .put("name", "models/$id")
+                .put("displayName", name)
+                .put("supportedGenerationMethods", org.json.JSONArray().put(method))
+
+        val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests.add(request)
+            assertEquals("test-key", request.header("x-goog-api-key"))
+            assertNull(request.url.queryParameter("key"))
+            val models = org.json.JSONArray()
+            val page = org.json.JSONObject().put("models", models)
+            if (request.url.queryParameter("pageToken") == null) {
+                models.put(model("gemini-12.1-pro-preview", "Gemini 12.1 Pro Preview"))
+                models.put(model("gemini-12.1-flash-image"))
+                models.put(model("gemini-12.1-native-audio"))
+                models.put(model("gemini-embedding", method = "embedContent"))
+                page.put("nextPageToken", pageToken)
+            } else {
+                assertEquals(pageToken, request.url.queryParameter("pageToken"))
+                models.put(model("gemini-12.1-pro-preview"))
+                models.put(model("gemini-flash-latest", "Gemini Flash Latest"))
+                if (newerModelReleased) models.put(model("gemini-13.0-flash-preview"))
+            }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body(page.toString().toResponseBody()).build()
+        }.build())
+
+        val first = client.getAvailableModels("test-key").getOrThrow()
+        assertEquals(listOf("gemini-flash-latest", "gemini-12.1-pro-preview"), first.map { it.id })
+        assertEquals("Gemini 12.1 Pro Preview", first.last().displayName)
+        newerModelReleased = true
+        val refreshed = client.getAvailableModels("test-key").getOrThrow()
+        assertEquals("gemini-13.0-flash-preview", refreshed[1].id)
+        assertEquals(4, requests.size)
+    }
+
     @Test fun smartEditsTheDraftAndVerbatimSkipsEditing() = runTest {
         val draft = "Hi, man, what's up? I was thinking maybe we should go tomorrow. Or no, no, you know what? Never mind. We'll go Tuesday."
         val polished = "Hi, man, what's up? We'll go Tuesday."

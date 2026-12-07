@@ -6,6 +6,7 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -13,6 +14,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
+
+data class GeminiModel(val id: String, val displayName: String)
 
 class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(30, TimeUnit.SECONDS)
@@ -28,11 +31,12 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         private const val API_BASE = "https://generativelanguage.googleapis.com/v1beta"
         private const val MODELS_ENDPOINT = "$API_BASE/models"
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
-        private const val MODEL_CACHE_MS = 6 * 60 * 60 * 1000L
+        private val geminiModelId = Regex("gemini-[a-z0-9][a-z0-9.-]*")
+        private val modelVersion = Regex("^gemini-(\\d+)(?:\\.(\\d+))?")
+        private val incompatibleVariants = setOf(
+            "image", "embedding", "tts", "live", "robotics", "computer-use", "native-audio"
+        )
     }
-
-    @Volatile private var cachedModels: List<String>? = null
-    @Volatile private var modelCacheTimestamp = 0L
 
     fun resolveModel(selectedModel: String): String =
         if (selectedModel == "auto") DEFAULT_MODEL else selectedModel.removePrefix("models/")
@@ -88,16 +92,14 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         }
     }
 
-    suspend fun getAvailableFlashModels(
-        apiKey: String,
-        forceRefresh: Boolean = false
-    ): Result<List<String>> = withContext(Dispatchers.IO) {
-        try {
-            Result.success(fetchFlashModels(apiKey, forceRefresh))
-        } catch (e: Exception) {
-            Result.failure(e)
+    suspend fun getAvailableModels(apiKey: String): Result<List<GeminiModel>> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(fetchModels(apiKey.trim()))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
         }
-    }
 
     private fun audioMimeType(file: File): String =
         if (file.extension.equals("ogg", ignoreCase = true)) "audio/ogg" else "audio/mp4"
@@ -109,7 +111,7 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         mimeType: String
     ): Result<String> {
         return try {
-            val isTranscribeModel = model == "gemini-3.5-transcribe"
+            val isTranscribeModel = "transcribe" in model.split('-')
             // Capture corrections before editing. An early cleanup can remove the cues
             // the second pass needs to tell an abandoned plan from a second valid option.
             val promptText = """
@@ -163,7 +165,7 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
     }
 
     private fun polishSmartTranscript(model: String, apiKey: String, draft: String): String {
-        val editorModel = if (model == "gemini-3.5-transcribe") DEFAULT_MODEL else model
+        val editorModel = if ("transcribe" in model.split('-')) DEFAULT_MODEL else model
         val instructions = """
             Edit this spoken draft into the message the speaker meant to send. Read the entire draft before deciding what stays.
             1. Find explicit corrections and reversals, including ones spread across sentences. Phrases such as
@@ -243,67 +245,53 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         }
     }
 
-    private fun fetchFlashModels(apiKey: String, forceRefresh: Boolean): List<String> {
-        val now = System.currentTimeMillis()
-        val cached = cachedModels
-        if (!forceRefresh && cached != null && now - modelCacheTimestamp < MODEL_CACHE_MS) return cached
+    private fun fetchModels(apiKey: String): List<GeminiModel> {
+        val models = linkedMapOf<String, GeminiModel>()
+        val seenTokens = mutableSetOf<String>()
+        var pageToken: String? = null
+        do {
+            val url = MODELS_ENDPOINT.toHttpUrl().newBuilder()
+                .addQueryParameter("pageSize", "1000")
+                .apply { pageToken?.let { addQueryParameter("pageToken", it) } }
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", apiKey)
+                .build()
 
-        val request = Request.Builder()
-            .url("$MODELS_ENDPOINT?key=$apiKey")
-            .get()
-            .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw Exception(extractErrorMessage(body, response.code))
 
-        client.newCall(request).execute().use { response ->
-            val body = response.body?.string() ?: ""
-            if (!response.isSuccessful) throw Exception(extractErrorMessage(body, response.code))
-
-            val models = JSONObject(body).optJSONArray("models") ?: JSONArray()
-            val candidates = mutableListOf<String>()
-            for (i in 0 until models.length()) {
-                val model = models.optJSONObject(i) ?: continue
-                val name = model.optString("name").removePrefix("models/")
-                val methods = model.optJSONArray("supportedGenerationMethods")
-                val supports = methods?.let { a ->
-                    (0 until a.length()).any { a.optString(it) == "generateContent" }
-                } == true
-                if (supports && isSupportedDictationModel(name)) candidates += name
+                val page = JSONObject(body)
+                val entries = page.optJSONArray("models") ?: JSONArray()
+                for (i in 0 until entries.length()) {
+                    val entry = entries.optJSONObject(i) ?: continue
+                    val id = entry.optString("name").removePrefix("models/")
+                    val methods = entry.optJSONArray("supportedGenerationMethods") ?: continue
+                    if ((0 until methods.length()).none { methods.optString(it) == "generateContent" }) continue
+                    if (!isDictationCandidate(id)) continue
+                    models.putIfAbsent(id, GeminiModel(id, entry.optString("displayName").ifBlank { id }))
+                }
+                pageToken = page.optString("nextPageToken").takeIf { it.isNotBlank() }
+                check(pageToken?.let(seenTokens::add) != false) { "Gemini repeated a catalog page." }
             }
+        } while (pageToken != null)
 
-            val sorted = candidates
-                .distinct()
-                .sortedWith(compareByDescending<String> { dictationModelPriority(it) }.thenBy { it })
-
-            cachedModels = sorted
-            modelCacheTimestamp = now
-            return sorted
-        }
+        return models.values.sortedWith(
+            compareByDescending<GeminiModel> { it.id.endsWith("-latest") }
+                .thenByDescending { modelVersion.find(it.id)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
+                .thenByDescending { modelVersion.find(it.id)?.groupValues?.get(2)?.toIntOrNull() ?: 0 }
+                .thenBy { it.id }
+        )
     }
 
-    private fun isSupportedDictationModel(name: String): Boolean {
-        val normalized = name.lowercase()
-        if (normalized == "gemini-3.5-transcribe") return true
-        return normalized.matches(Regex("gemini-\\d+(?:\\.\\d+)*-flash(?:-lite)?")) &&
-            !normalized.contains("preview") &&
-            !normalized.contains("exp")
-    }
-
-    private fun dictationModelPriority(name: String): Long {
-        val normalized = name.lowercase()
-        if (normalized == "gemini-3.5-transcribe") return 35000L
-
-        val match = Regex("gemini-(\\d+)(?:\\.(\\d+))?-flash(?:-lite)?").find(normalized) ?: return 0L
-        val major = match.groupValues[1].toLongOrNull() ?: 0L
-        val minor = match.groupValues[2].toLongOrNull() ?: 0L
-        val liteBonus = if (normalized.endsWith("-lite")) 1L else 0L
-        return major * 10000L + minor * 100L + liteBonus
-    }
-
-    suspend fun testApiKey(apiKey: String): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            Result.success(fetchFlashModels(apiKey.trim(), true).isNotEmpty())
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    private fun isDictationCandidate(id: String): Boolean {
+        // models.list reports generation methods, but no input/output modalities.
+        // Exclude known specialized endpoints and leave general Gemini families open-ended.
+        if (!geminiModelId.matches(id)) return false
+        val variants = "-$id-"
+        return incompatibleVariants.none { variants.contains("-$it-") }
     }
 
     private fun buildRequestException(bodyString: String, statusCode: Int, retryAfterHeader: String?): Exception {

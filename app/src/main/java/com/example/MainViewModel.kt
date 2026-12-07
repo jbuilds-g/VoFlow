@@ -11,9 +11,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.GeminiApiClient
+import com.example.data.GeminiModel
 import com.example.data.SecurePreferences
 import com.example.service.AuraAccessibilityService
 import com.example.service.OverlayService
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +36,7 @@ data class MainUiState(
     val selectedModel: String = "auto",
     val useExperimentalOpus: Boolean = false,
     val isOpusSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
-    val availableModels: List<String> = emptyList(),
+    val availableModels: List<GeminiModel> = emptyList(),
     val isLoadingModels: Boolean = false,
     val modelsLoadError: String? = null,
     val sandboxTranscribedText: String = "",
@@ -44,6 +46,7 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiApiClient = GeminiApiClient()
     private val securePreferences = SecurePreferences(application)
+    private var modelLoadJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -76,43 +79,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateApiKey(newKey: String) { _uiState.update { it.copy(apiKey = newKey, apiKeyValidationResult = null, isApiKeyValid = null) } }
 
     fun validateAndSaveApiKey() {
+        if (_uiState.value.isValidatingApiKey) return
         val key = _uiState.value.apiKey.trim()
         if (key.isBlank()) {
-            _uiState.update { it.copy(apiKeyValidationResult = "API Key cannot be blank.", isApiKeyValid = false, hasValidApiKey = false) }
+            _uiState.update { it.copy(apiKeyValidationResult = "API key cannot be blank.", isApiKeyValid = false) }
             return
         }
         _uiState.update { it.copy(isValidatingApiKey = true, apiKeyValidationResult = null) }
         viewModelScope.launch {
-            val result = geminiApiClient.testApiKey(key)
-            if (result.isSuccess) {
-                if (!securePreferences.setApiKey(key)) {
-                    _uiState.update { it.copy(isValidatingApiKey = false, isApiKeyValid = false,
-                        apiKeyValidationResult = "Could not save the key to secure storage. Try again.") }
-                    return@launch
-                }
-                _uiState.update { it.copy(isValidatingApiKey = false, apiKeyValidationResult = "API Key validated & securely encrypted with AES-256!", isApiKeyValid = true, hasValidApiKey = true) }
-                loadAvailableModels()
-            } else {
-                val err = result.exceptionOrNull()?.message ?: "Validation failed"
-                _uiState.update { it.copy(isValidatingApiKey = false, apiKeyValidationResult = "Validation failed: $err", isApiKeyValid = false, hasValidApiKey = false) }
+            val result = geminiApiClient.getAvailableModels(key)
+            if (_uiState.value.apiKey.trim() != key) {
+                _uiState.update { it.copy(isValidatingApiKey = false) }
+                return@launch
+            }
+            val error = when {
+                result.isFailure -> result.exceptionOrNull()?.message ?: "Validation failed."
+                !securePreferences.setApiKey(key) -> "Could not save the key to secure storage. Try again."
+                else -> null
+            }
+            if (error == null) modelLoadJob?.cancel()
+            _uiState.update {
+                val validated = it.copy(
+                    isValidatingApiKey = false,
+                    isApiKeyValid = error == null,
+                    apiKeyValidationResult = error ?: "API key validated and securely saved."
+                )
+                if (error == null) validated.copy(
+                    hasValidApiKey = true,
+                    availableModels = result.getOrThrow(),
+                    isLoadingModels = false,
+                    modelsLoadError = null
+                ) else validated
             }
         }
     }
 
-    fun loadAvailableModels(forceRefresh: Boolean = false) {
+    fun loadAvailableModels() {
+        if (modelLoadJob?.isActive == true) return
         val key = securePreferences.getApiKey()
         if (key.isBlank()) return
         _uiState.update { it.copy(isLoadingModels = true, modelsLoadError = null) }
-        viewModelScope.launch {
-            val result = geminiApiClient.getAvailableFlashModels(key, forceRefresh)
+        modelLoadJob = viewModelScope.launch {
+            val result = geminiApiClient.getAvailableModels(key)
             _uiState.update {
-                val models = result.getOrElse { emptyList() }
-                it.copy(isLoadingModels = false, availableModels = models, modelsLoadError = if (result.isFailure) result.exceptionOrNull()?.message ?: "Could not load models. Check your API key and connection." else null)
+                it.copy(
+                    isLoadingModels = false,
+                    availableModels = result.getOrElse { _ -> it.availableModels },
+                    modelsLoadError = result.exceptionOrNull()?.let { error ->
+                        error.message ?: "Check your API key and connection."
+                    }
+                )
             }
         }
     }
 
     fun setSelectedModel(model: String) {
+        if (_uiState.value.availableModels.none { it.id == model }) return
         securePreferences.setSelectedModel(model)
         _uiState.update { it.copy(selectedModel = model) }
     }
