@@ -18,6 +18,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import android.view.accessibility.AccessibilityManager
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -83,7 +84,6 @@ import com.example.data.QuotaCooldownController
 import com.example.data.SecurePreferences
 import com.example.data.TranscriptionHistory
 import com.example.ui.theme.MyApplicationTheme
-import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -124,6 +124,8 @@ class OverlayService : Service() {
         val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
         private val _isEditableFocused = MutableStateFlow(false)
         val isEditableFocused: StateFlow<Boolean> = _isEditableFocused.asStateFlow()
+        private val _isFloatingMicVisible = MutableStateFlow(false)
+        val isFloatingMicVisible = _isFloatingMicVisible.asStateFlow()
         private val _canRetry = MutableStateFlow(false)
         val canRetry: StateFlow<Boolean> = _canRetry.asStateFlow()
         @Volatile private var activeServiceInstance: OverlayService? = null
@@ -133,6 +135,10 @@ class OverlayService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
         }
         fun stop(context: Context) = context.stopService(Intent(context, OverlayService::class.java))
+        fun showFloatingMicAgain() {
+            activeServiceInstance?.restoreFloatingButton(resetPosition = true)
+        }
+
         fun updateEditableFocusState(isEditable: Boolean) {
             _isEditableFocused.value = isEditable
             activeServiceInstance?.applyVisibilityRules()
@@ -143,6 +149,7 @@ class OverlayService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var windowManager: WindowManager
     private var composeView: ComposeView? = null
+    private var micLayoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private lateinit var securePreferences: SecurePreferences
     private lateinit var audioCaptureEngine: AudioCaptureEngine
@@ -248,7 +255,7 @@ class OverlayService : Service() {
                 }
             }
         }
-        try { windowManager.addView(view, layoutParams); composeView = view; applyVisibilityRules() } catch (e: Exception) { Log.e(TAG, "Error adding overlay ComposeView to WindowManager", e) }
+        try { windowManager.addView(view, layoutParams); composeView = view; micLayoutParams = layoutParams; applyVisibilityRules() } catch (e: Exception) { Log.e(TAG, "Error adding overlay ComposeView to WindowManager", e) }
     }
 
     private fun initDismissTargetView() {
@@ -298,18 +305,42 @@ class OverlayService : Service() {
         try { windowManager.updateViewLayout(target, params) } catch (e: Exception) { Log.w(TAG, "Failed positioning dismiss target", e) }
     }
     private fun hideDismissTarget() { _isOverDismissTarget.value = false; dismissTargetView?.visibility = View.GONE }
-    private fun dismissFloatingButton() { clearPendingTranscript(); isFloatingButtonDismissed = true; _isOverDismissTarget.value = false; composeView?.visibility = View.GONE; startShakeDetection(); triggerHaptic(); Log.d(TAG, "Floating mic dismissed; shake detection enabled.") }
-    private fun restoreFloatingButton() { mainHandler.post { if (!isFloatingButtonDismissed) return@post; isFloatingButtonDismissed = false; shakePulseCount = 0; lastShakePulseAt = 0L; shakePeakActive = false; stopShakeDetection(); triggerHaptic(); applyVisibilityRules(); Log.d(TAG, "Floating mic restored by shake.") } }
+    private fun dismissFloatingButton() { clearPendingTranscript(); isFloatingButtonDismissed = true; _isOverDismissTarget.value = false; composeView?.visibility = View.GONE; _isFloatingMicVisible.value = false; startShakeDetection(); triggerHaptic(); Log.d(TAG, "Floating mic dismissed; shake detection enabled.") }
+    private fun restoreFloatingButton(resetPosition: Boolean = false) {
+        mainHandler.post {
+            val view = composeView ?: return@post
+            if (!isFloatingButtonDismissed && !resetPosition) return@post
+            if (resetPosition) {
+                val params = micLayoutParams ?: return@post
+                val density = resources.displayMetrics.density
+                val keyboardTop = AuraAccessibilityService.instance?.getInputMethodTop()
+                val bottom = keyboardTop ?: resources.displayMetrics.heightPixels
+                params.x = (12 * density).toInt()
+                params.y = minOf((100 * density).toInt(), (bottom - 80 * density).toInt()).coerceAtLeast(0)
+                try {
+                    windowManager.updateViewLayout(view, params)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Could not reset the mic position", e)
+                }
+            }
+            isFloatingButtonDismissed = false
+            stopShakeDetection()
+            triggerHaptic()
+            applyVisibilityRules()
+        }
+    }
+
     private fun startShakeDetection() { val sensor = shakeSensor ?: return; shakePulseCount = 0; lastShakePulseAt = 0L; shakePeakActive = false; try { sensorManager.registerListener(shakeListener, sensor, SensorManager.SENSOR_DELAY_GAME) } catch (e: Exception) { Log.e(TAG, "Failed to register shake sensor listener", e) } }
     private fun stopShakeDetection() { try { sensorManager.unregisterListener(shakeListener) } catch (e: Exception) { Log.w(TAG, "Failed to unregister shake sensor listener", e) }; shakePulseCount = 0; lastShakePulseAt = 0L; shakePeakActive = false }
 
     fun applyVisibilityRules() {
         mainHandler.post {
             val view = composeView ?: return@post
-            if (isFloatingButtonDismissed) { view.visibility = View.GONE; return@post }
-            if (_overlayState.value != OverlayState.IDLE) { view.visibility = View.VISIBLE; return@post }
-            if (!_isEditableFocused.value) clearPendingTranscript()
-            view.visibility = if (_isEditableFocused.value) View.VISIBLE else View.GONE
+            val idle = _overlayState.value == OverlayState.IDLE
+            if (idle && !_isEditableFocused.value) clearPendingTranscript()
+            val visible = !isFloatingButtonDismissed && (!idle || _isEditableFocused.value)
+            view.visibility = if (visible) View.VISIBLE else View.GONE
+            _isFloatingMicVisible.value = visible
         }
     }
 
@@ -475,6 +506,7 @@ class OverlayService : Service() {
         recordingFile?.delete()
         recordingEditorService?.clearCapturedEditor()
         _canRetry.value = false
+        _isFloatingMicVisible.value = false
         composeView?.let { try { windowManager.removeView(it) } catch (_: Exception) { } }; composeView = null
         dismissTargetView?.let { try { windowManager.removeView(it) } catch (_: Exception) { } }; dismissTargetView = null; dismissTargetParams = null
         lifecycleOwner?.onStop(); lifecycleOwner?.onDestroy(); lifecycleOwner = null

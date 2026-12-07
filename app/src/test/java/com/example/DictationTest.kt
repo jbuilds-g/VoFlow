@@ -8,7 +8,11 @@ import com.example.audio.AudioCaptureEngine
 import com.example.data.GeminiApiClient
 import com.example.data.SecurePreferences
 import com.example.service.AuraAccessibilityService
+import com.example.service.OverlayService
+import com.example.service.OverlayState
 import com.example.service.SelectionEdit
+import org.robolectric.Robolectric
+import org.robolectric.util.ReflectionHelpers
 import com.example.service.selectionEdit
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.File
@@ -67,17 +71,20 @@ class DictationTest {
     }
 
     @Test fun smartEditsTheDraftAndVerbatimSkipsEditing() = runTest {
-        val draft = "Um, send it to us. Send it to us tomorrow."
-        val polished = "Send it to us tomorrow."
+        val draft = "Hi, man, what's up? I was thinking maybe we should go tomorrow. Or no, no, you know what? Never mind. We'll go Tuesday."
+        val polished = "Hi, man, what's up? We'll go Tuesday."
         val requests = mutableListOf<okhttp3.Request>()
         val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests.add(request)
             val isEdit = request.header("x-goog-api-key") != null
+            val body = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
             if (isEdit) {
-                val body = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
                 assertTrue(body.contains(draft))
                 assertFalse(body.contains("inline_data"))
+                assertTrue(body.contains("Remove the retracted material"))
+            } else {
+                assertTrue(body.contains("VERBATIM"))
             }
             okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
                 .code(200).message("OK").body(org.json.JSONObject()
@@ -225,7 +232,7 @@ class DictationTest {
         assertFalse(clip.exists())
     }
 
-    @Test fun doubleStopAndNetworkRetryUseOneRecording() = runTest {
+    @Test fun floatingMicDoubleStopAndRetryUseOneRecording() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val app = ApplicationProvider.getApplicationContext<Application>()
         val clip = File.createTempFile("dictation", ".m4a", app.cacheDir)
@@ -242,21 +249,26 @@ class DictationTest {
             `when`(client.transcribeAudio("test-key", clip, "smart", "model"))
                 .thenReturn(Result.failure(IOException("offline")), Result.success("hello"))
             `when`(client.resolveModel("model")).thenReturn("model")
-            val model = MainViewModel(app, client, recorder, prefs)
-            model.startSandboxRecording()
-            model.stopSandboxRecording()
-            model.stopSandboxRecording()
+            val service = Robolectric.buildService(OverlayService::class.java).get()
+            ReflectionHelpers.setField(service, "audioCaptureEngine", recorder)
+            ReflectionHelpers.setField(service, "securePreferences", prefs)
+            ReflectionHelpers.setField(service, "geminiApiClient", client)
+
+            fun tapMic() = ReflectionHelpers.callInstanceMethod<Unit>(service, "onMicButtonClicked")
+            tapMic()
+            tapMic()
+            tapMic()
             runCurrent()
-            assertTrue(model.uiState.value.canRetrySandbox)
+            assertTrue(OverlayService.canRetry.value)
             assertEquals("same encoded bytes", clip.readText())
-            model.retrySandbox()
-            model.retrySandbox()
+            repeat(2) { ReflectionHelpers.callInstanceMethod<Unit>(service, "retryLastAttempt") }
             runCurrent()
             verify(recorder).startRecording()
             verify(recorder).stopRecording()
             verify(client, times(2)).transcribeAudio("test-key", clip, "smart", "model")
-            assertEquals("hello", model.uiState.value.sandboxTranscribedText)
+            assertEquals(OverlayState.COPY, OverlayService.overlayState.value)
             assertFalse(clip.exists())
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "discardResult")
         } finally {
             clip.delete()
             Dispatchers.resetMain()

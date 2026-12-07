@@ -1,367 +1,173 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicNone
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.MainUiState
+import com.example.service.AuraAccessibilityService
+import com.example.service.OverlayService
 
 @Composable
 fun VoiceSandboxSection(
-    isRecording: Boolean,
-    isProcessing: Boolean,
-    recordingTimeSeconds: Int,
-    transcribedText: String,
+    uiState: MainUiState,
     onTranscribedTextChange: (String) -> Unit,
-    onStartRecording: () -> Unit,
-    canRetry: Boolean,
-    onRetry: () -> Unit,
-    onDiscard: () -> Unit,
-    onStopRecording: () -> Unit,
     onClearText: () -> Unit,
     onCopyText: () -> Unit,
-    lastErrorMessage: String? = null,
-    lastAudioInfo: String? = null,
-    onDismissError: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onEnableMic: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRequestAudioPermission: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestAccessibilityPermission: () -> Unit
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val accessibilityConnected by AuraAccessibilityService.isServiceConnected.collectAsState()
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+
+    fun openKeyboard() {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
 
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("voice_sandbox_card"),
+        modifier = Modifier.fillMaxWidth().testTag("voice_sandbox_card"),
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outlineVariant)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Row: Icon, Title & Audio Info Chip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.RecordVoiceOver,
-                            contentDescription = null,
-                            tint = colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Interactive Dictation Sandbox",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = colorScheme.onSurface
-                            ),
-                            maxLines = 2
-                        )
-                        Text(
-                            text = "Test voice transcription directly inside the app",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = colorScheme.onSurfaceVariant
-                            ),
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                if (lastAudioInfo != null && !isRecording && !isProcessing) {
-                    Box(
-                        modifier = Modifier
-                            .clip(MaterialTheme.shapes.small)
-                            .background(colorScheme.surfaceContainerHighest)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = lastAudioInfo,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Text Output Area
-            OutlinedTextField(
-                value = transcribedText,
-                onValueChange = onTranscribedTextChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 130.dp, max = 240.dp)
-                    .testTag("sandbox_text_field"),
-                shape = MaterialTheme.shapes.medium,
-                placeholder = {
-                    Text(
-                        text = if (isRecording) "Listening... speak clearly with thoughts, filler words, or bullet cues..." else "Transcribed text will appear here. Tap the mic below to dictate.",
-                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colorScheme.surfaceContainerHighest,
-                    unfocusedContainerColor = colorScheme.surfaceContainerHighest,
-                    focusedBorderColor = colorScheme.primary,
-                    unfocusedBorderColor = colorScheme.outlineVariant,
-                    focusedTextColor = colorScheme.onSurface,
-                    unfocusedTextColor = colorScheme.onSurface
-                )
+            Text("Test the floating mic", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Tap the text field to open your keyboard. See the floating mic? Tap it, speak, then tap it again to stop.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-
-            // Prominent Error Banner when an error occurs
-            AnimatedVisibility(
-                visible = lastErrorMessage != null,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                lastErrorMessage?.let { error ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("dictation_error_banner"),
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = colorScheme.errorContainer),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.5f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = "Error",
-                                tint = colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Dictation Error",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = colorScheme.onErrorContainer
-                                    )
-                                )
-                                Text(
-                                    text = error,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = colorScheme.onErrorContainer.copy(alpha = 0.9f),
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp
-                                    )
-                                )
-                            }
-                            IconButton(
-                                onClick = onDismissError,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss",
-                                    tint = colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Animated Processing Skeleton Loader
-            AnimatedVisibility(
-                visible = isProcessing,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                DictationProcessingSkeleton()
-            }
-
-            if (canRetry) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onRetry) { Text("Retry") }
-                    androidx.compose.material3.TextButton(onClick = onDiscard) { Text("Discard") }
-                }
-            }
-
-            // Bottom Actions Row: Mic Button + Copy + Clear
+            OutlinedTextField(
+                value = uiState.sandboxTranscribedText,
+                onValueChange = onTranscribedTextChange,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 112.dp, max = 240.dp)
+                    .focusRequester(focusRequester).testTag("sandbox_text_field"),
+                shape = MaterialTheme.shapes.medium,
+                placeholder = { Text("Your dictation will appear here.") }
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Record / Stop Button
-                Button(
+                TextButton(
+                    modifier = Modifier.weight(1f),
                     onClick = {
-                        if (isRecording) onStopRecording() else onStartRecording()
-                    },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("sandbox_mic_toggle_button"),
-                    shape = MaterialTheme.shapes.medium,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isRecording) colorScheme.error else colorScheme.primary,
-                        contentColor = if (isRecording) colorScheme.onError else colorScheme.onPrimary
-                    ),
-                    enabled = !isProcessing && !canRetry
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = if (isRecording) "Stop" else "Record",
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = when {
-                                isRecording -> "Stop Recording (${recordingTimeSeconds}s)"
-                                isProcessing -> "Transcribing with Gemini..."
-                                else -> "Start Voice Dictation"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
+                        showHelp = !showHelp
+                        showDiagnostics = false
                     }
+                ) { Text(if (showHelp) "Close mic help" else "I don’t see the mic") }
+                IconButton(
+                    onClick = onCopyText,
+                    enabled = uiState.sandboxTranscribedText.isNotBlank(),
+                    modifier = Modifier.testTag("copy_transcribed_text_button")
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy text")
                 }
-
-                // Copy & Clear Utility Icons
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                IconButton(
+                    onClick = onClearText,
+                    enabled = uiState.sandboxTranscribedText.isNotBlank(),
+                    modifier = Modifier.testTag("clear_transcribed_text_button")
                 ) {
-                    IconButton(
-                        onClick = onCopyText,
-                        enabled = transcribedText.isNotBlank(),
-                        modifier = Modifier.testTag("copy_transcribed_text_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "Copy Text",
-                            tint = if (transcribedText.isNotBlank()) colorScheme.primary else colorScheme.outline
-                        )
-                    }
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear text")
+                }
+            }
+            if (showHelp) {
+                val (message, label, action) = when {
+                    !uiState.hasAudioPermission -> Triple(
+                        "VoFlow needs microphone access to record your voice.",
+                        "Allow microphone", onRequestAudioPermission
+                    )
+                    !uiState.hasOverlayPermission -> Triple(
+                        "Allow VoFlow to appear over other apps so the floating mic can appear above your keyboard.",
+                        "Open overlay settings", onRequestOverlayPermission
+                    )
+                    !uiState.hasAccessibilityPermission || !accessibilityConnected -> Triple(
+                        "Turn on the VoFlow accessibility service so it can find the text field and insert your dictation.",
+                        "Open accessibility settings", onRequestAccessibilityPermission
+                    )
+                    !uiState.hasValidApiKey -> Triple(
+                        "Save your Gemini API key so VoFlow can transcribe your recording.",
+                        "Open VoFlow settings", onOpenSettings
+                    )
+                    !uiState.isOverlayServiceRunning -> Triple(
+                        "The floating mic is off.",
+                        "Turn on floating mic", onEnableMic
+                    )
+                    else -> Triple(
+                        "Open the keyboard and look for the mic. You can bring it back here if it was moved or dismissed.",
+                        "Show mic again", {
+                            openKeyboard()
+                            OverlayService.showFloatingMicAgain()
+                        }
+                    )
+                }
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = action) { Text(label) }
 
-                    IconButton(
-                        onClick = onClearText,
-                        enabled = transcribedText.isNotBlank(),
-                        modifier = Modifier.testTag("clear_transcribed_text_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Clear Text",
-                            tint = if (transcribedText.isNotBlank()) colorScheme.onSurfaceVariant else colorScheme.outline
+                if (uiState.isOverlayServiceRunning && accessibilityConnected && uiState.hasAccessibilityPermission &&
+                    uiState.hasAudioPermission && uiState.hasOverlayPermission && uiState.hasValidApiKey
+                ) {
+                    Text("Can you see the mic now?", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            showHelp = false
+                            showDiagnostics = false
+                            openKeyboard()
+                        }) { Text("Yes") }
+                        TextButton(onClick = { showDiagnostics = true }) { Text("Still missing") }
+                    }
+                    if (showDiagnostics) {
+                        val fieldFocused by OverlayService.isEditableFocused.collectAsState()
+                        val micVisible by OverlayService.isFloatingMicVisible.collectAsState()
+                        Text("Floating mic diagnostics", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Accessibility service connected\n" +
+                                (if (fieldFocused) "Text field detected" else "No focused text field detected") + "\n" +
+                                (if (micVisible) "The mic window is visible" else "The mic window is hidden"),
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
             }
         }
-    }
-}
-
-/**
- * Animated processing skeleton loader when waiting for model inference.
- */
-@Composable
-fun DictationProcessingSkeleton() {
-    val colorScheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(colorScheme.surfaceContainerHighest)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(colorScheme.primary)
-        )
-        Text(
-            text = "Gemini is analyzing audio and formatting text natively...",
-            style = MaterialTheme.typography.bodySmall.copy(
-                color = colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Medium
-            )
-        )
     }
 }

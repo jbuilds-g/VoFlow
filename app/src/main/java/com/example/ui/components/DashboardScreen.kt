@@ -40,6 +40,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.example.service.OverlayState
+import com.example.service.OverlayService
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +58,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.MainUiState
 import com.example.data.TranscriptionHistory
-import com.example.data.TranscriptionHistoryEntry
 import java.util.Locale
 import java.text.DateFormat
 import java.util.Date
@@ -64,14 +66,9 @@ import java.util.Date
 fun DashboardScreen(
     uiState: MainUiState,
     onToggleOverlay: (Boolean) -> Unit,
-    onStartSandboxRecording: () -> Unit,
-    onRetrySandbox: () -> Unit,
-    onDiscardSandbox: () -> Unit,
-    onStopSandboxRecording: () -> Unit,
     onSandboxTextChange: (String) -> Unit,
     onClearSandboxText: () -> Unit,
     onCopySandboxText: () -> Unit,
-    onDismissSandboxError: () -> Unit,
     onOpenSettings: () -> Unit,
     onRequestAudioPermission: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -81,14 +78,17 @@ fun DashboardScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var history by remember { mutableStateOf(emptyList<TranscriptionHistoryEntry>()) }
+    var history by remember { mutableStateOf(TranscriptionHistory.getAll(context)) }
     var showQuickTest by remember { mutableStateOf(false) }
 
     fun refreshHistory() {
         history = TranscriptionHistory.getAll(context)
     }
 
-    LaunchedEffect(Unit) { refreshHistory() }
+    val overlayState by OverlayService.overlayState.collectAsState()
+    LaunchedEffect(overlayState) {
+        if (overlayState == OverlayState.SUCCESS || overlayState == OverlayState.COPY) refreshHistory()
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) refreshHistory()
@@ -156,7 +156,7 @@ fun DashboardScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        if (showQuickTest) "Your dictation workspace is below" else "Speak naturally and see your words appear",
+                        "Practice with the floating mic",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -174,21 +174,15 @@ fun DashboardScreen(
             exit = shrinkVertically() + fadeOut()
         ) {
             VoiceSandboxSection(
-                isRecording = uiState.isSandboxRecording,
-                isProcessing = uiState.isSandboxProcessing,
-                recordingTimeSeconds = uiState.sandboxRecordingSeconds,
-                transcribedText = uiState.sandboxTranscribedText,
+                uiState = uiState,
                 onTranscribedTextChange = onSandboxTextChange,
-                onStartRecording = onStartSandboxRecording,
-                canRetry = uiState.canRetrySandbox,
-                onRetry = onRetrySandbox,
-                onDiscard = onDiscardSandbox,
-                onStopRecording = onStopSandboxRecording,
                 onClearText = onClearSandboxText,
                 onCopyText = onCopySandboxText,
-                lastErrorMessage = uiState.lastErrorMessage,
-                lastAudioInfo = uiState.lastAudioInfo,
-                onDismissError = onDismissSandboxError
+                onEnableMic = { onToggleOverlay(true) },
+                onOpenSettings = onOpenSettings,
+                onRequestAudioPermission = onRequestAudioPermission,
+                onRequestOverlayPermission = onRequestOverlayPermission,
+                onRequestAccessibilityPermission = onRequestAccessibilityPermission
             )
         }
 

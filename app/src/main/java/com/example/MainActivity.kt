@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Intent
 import android.net.Uri
+import com.example.service.OverlayState
+import com.example.service.OverlayService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 val snackbarHostState = remember { SnackbarHostState() }
+                val overlayState by OverlayService.overlayState.collectAsState()
                 var selectedDestination by remember { mutableStateOf(AppDestination.HOME) }
                 val audioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
                     viewModel.refreshPermissionStates()
@@ -134,7 +137,7 @@ class MainActivity : ComponentActivity() {
                                     onModeSelect = { viewModel.setTranscriptionMode(it) },
                                     useExperimentalOpus = uiState.useExperimentalOpus,
                                     isOpusSupported = uiState.isOpusSupported,
-                                    isDictationBusy = uiState.isSandboxRecording || uiState.isSandboxProcessing,
+                                    isDictationBusy = overlayState == OverlayState.RECORDING || overlayState == OverlayState.PROCESSING,
                                     onExperimentalOpusChange = { viewModel.setExperimentalOpusEnabled(it) },
                                     hasAudioPermission = uiState.hasAudioPermission,
                                     hasOverlayPermission = uiState.hasOverlayPermission,
@@ -149,14 +152,9 @@ class MainActivity : ComponentActivity() {
                                 AppDestination.HOME -> DashboardScreen(
                                     uiState = uiState,
                                     onToggleOverlay = { viewModel.toggleOverlayService(it) },
-                                    onStartSandboxRecording = { if (!uiState.hasAudioPermission) audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO) else viewModel.startSandboxRecording() },
-                                    onRetrySandbox = viewModel::retrySandbox,
-                                    onDiscardSandbox = viewModel::discardSandbox,
-                                    onStopSandboxRecording = { viewModel.stopSandboxRecording() },
                                     onSandboxTextChange = { viewModel.updateSandboxText(it) },
                                     onClearSandboxText = { viewModel.clearSandboxText() },
                                     onCopySandboxText = { viewModel.copySandboxText() },
-                                    onDismissSandboxError = { viewModel.clearErrorMessage() },
                                     onOpenSettings = { selectedDestination = AppDestination.SETTINGS },
                                     onRequestAudioPermission = { audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO) },
                                     onRequestOverlayPermission = { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) },
