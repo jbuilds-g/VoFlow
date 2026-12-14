@@ -10,6 +10,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -24,12 +25,21 @@ private val LightFallbackColorScheme = lightColorScheme()
  * Dynamic color remains enabled by default, with a stable Material 3 fallback on Android 7–11.
  * Typography and shape roles provide consistent defaults across app screens.
  */
+internal enum class AppearanceMode(val label: String) {
+    SYSTEM("System"), LIGHT("Light"), DARK("Dark"), AMOLED("AMOLED")
+}
+
 @Composable
-fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+internal fun MyApplicationTheme(
+    appearance: AppearanceMode = AppearanceMode.SYSTEM,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val darkTheme = when (appearance) {
+        AppearanceMode.SYSTEM -> isSystemInDarkTheme()
+        AppearanceMode.LIGHT -> false
+        AppearanceMode.DARK, AppearanceMode.AMOLED -> true
+    }
     val context = LocalContext.current
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
@@ -52,7 +62,9 @@ fun MyApplicationTheme(
     }
 
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (appearance == AppearanceMode.AMOLED) {
+            colorScheme.copy(background = Color.Black, surface = Color.Black)
+        } else colorScheme,
         typography = Typography,
         shapes = VoFlowShapes,
         content = content

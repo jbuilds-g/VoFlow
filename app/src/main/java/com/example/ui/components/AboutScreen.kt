@@ -10,11 +10,9 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Accessibility
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
@@ -45,17 +43,22 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,18 +75,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DiagnosticLog
 import com.example.data.GeminiModel
+import com.example.ui.theme.AppearanceMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+internal enum class SettingsPage(val title: String) {
+    ROOT("Settings"),
+    AI("AI & Models"),
+    DICTATION("Dictation"),
+    PERMISSIONS("Permissions"),
+    APPEARANCE("Appearance"),
+    DIAGNOSTICS("Diagnostics & logs"),
+    ABOUT("About VoFlow")
+}
+
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     apiKey: String,
     onApiKeyChange: (String) -> Unit,
     isValidatingApiKey: Boolean,
@@ -109,23 +128,27 @@ fun SettingsScreen(
     onRequestAudioPermission: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestAccessibilityPermission: () -> Unit,
+    page: SettingsPage,
+    onOpenPage: (SettingsPage) -> Unit,
+    appearance: AppearanceMode,
+    onAppearanceChange: (AppearanceMode) -> Unit,
+    dynamicColors: Boolean,
+    onDynamicColorsChange: (Boolean) -> Unit,
     onBack: () -> Unit,
+    bottomPadding: Dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
-    val scrollState = rememberScrollState()
+    val scrollState = key(page) { rememberScrollState() }
     val logEntries by DiagnosticLog.entries.collectAsState()
-    var apiModelExpanded by remember { mutableStateOf(false) }
-    var dictationExpanded by remember { mutableStateOf(false) }
-    var permissionsExpanded by remember { mutableStateOf(false) }
-    var diagnosticsExpanded by remember { mutableStateOf(false) }
     var logsCopied by remember { mutableStateOf(false) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var githubProfile by remember { mutableStateOf<GithubProfile?>(null) }
     var githubAvatar by remember { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(page) {
+        if (page != SettingsPage.ABOUT || githubProfile != null) return@LaunchedEffect
         val profile = fetchGithubProfile("jbuilds-g")
         githubProfile = profile
         if (profile?.avatarUrl != null) {
@@ -138,250 +161,220 @@ fun SettingsScreen(
             .fillMaxSize()
             .widthIn(max = 680.dp)
             .verticalScroll(scrollState)
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding + 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Settings", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
-                Text("API, dictation, permissions, and app information", style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
-            }
+            Text(page.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
         }
 
-        CollapsibleSettingsSection(
-            title = "AI & Model",
-            subtitle = "API key, connection validation, and model selection",
-            expanded = apiModelExpanded,
-            onToggle = { apiModelExpanded = !apiModelExpanded }
-        ) {
-            ApiKeySection(
-                apiKey = apiKey,
-                onApiKeyChange = onApiKeyChange,
-                isValidating = isValidatingApiKey,
-                validationResult = apiKeyValidationResult,
-                isValidationSuccess = isApiKeyValid,
-                onValidateKey = onValidateApiKey,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            ModelSelectionSection(
-                selectedModel = selectedModel,
-                models = availableModels,
-                isLoading = isLoadingModels,
-                loadError = modelsLoadError,
-                hasSavedApiKey = hasSavedApiKey,
-                onRefresh = onRefreshModels,
-                onModelSelect = onModelSelect,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        CollapsibleSettingsSection(
-            title = "Dictation",
-            subtitle = "Transcription preferences and audio options",
-            expanded = dictationExpanded,
-            onToggle = { dictationExpanded = !dictationExpanded }
-        ) {
-            DictationPreferencesSection(
-                transcriptionMode = transcriptionMode,
-                onModeSelect = onModeSelect,
-                useExperimentalOpus = useExperimentalOpus,
-                isOpusSupported = isOpusSupported,
-                isBusy = isDictationBusy,
-                onExperimentalOpusChange = onExperimentalOpusChange,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        CollapsibleSettingsSection(
-            title = "Permissions",
-            subtitle = "Microphone, floating button, and accessibility access",
-            expanded = permissionsExpanded,
-            onToggle = { permissionsExpanded = !permissionsExpanded }
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                PermissionCard(
-                    title = "Microphone Access",
-                    description = "Captures the audio used for voice dictation.",
-                    icon = Icons.Rounded.Mic,
-                    isGranted = hasAudioPermission,
-                    actionButtonText = "Grant Audio Permission",
-                    testTagPrefix = "about_permission_audio",
-                    onActionClick = onRequestAudioPermission
+        when (page) {
+            SettingsPage.ROOT -> SettingsIndex(onOpenPage)
+            SettingsPage.AI -> {
+                ApiKeySection(
+                    apiKey = apiKey,
+                    onApiKeyChange = onApiKeyChange,
+                    isValidating = isValidatingApiKey,
+                    validationResult = apiKeyValidationResult,
+                    isValidationSuccess = isApiKeyValid,
+                    onValidateKey = onValidateApiKey,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                PermissionCard(
-                    title = "Display Over Other Apps",
-                    description = "Allows the floating dictation button to appear above other apps.",
-                    icon = Icons.Rounded.Layers,
-                    isGranted = hasOverlayPermission,
-                    actionButtonText = "Allow Draw Over Apps",
-                    testTagPrefix = "about_permission_overlay",
-                    onActionClick = onRequestOverlayPermission
-                )
-                PermissionCard(
-                    title = "Accessibility Service",
-                    description = "Detects editable fields and inserts dictated text into the active app.",
-                    icon = Icons.Rounded.Accessibility,
-                    isGranted = hasAccessibilityPermission,
-                    actionButtonText = "Enable Accessibility",
-                    testTagPrefix = "about_permission_accessibility",
-                    onActionClick = onRequestAccessibilityPermission
+
+                ModelSelectionSection(
+                    selectedModel = selectedModel,
+                    models = availableModels,
+                    isLoading = isLoadingModels,
+                    loadError = modelsLoadError,
+                    hasSavedApiKey = hasSavedApiKey,
+                    onRefresh = onRefreshModels,
+                    onModelSelect = onModelSelect,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
 
-        Text(
-            "About VoFlow",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+            SettingsPage.DICTATION -> {
+                DictationPreferencesSection(
+                    transcriptionMode = transcriptionMode,
+                    onModeSelect = onModeSelect,
+                    useExperimentalOpus = useExperimentalOpus,
+                    isOpusSupported = isOpusSupported,
+                    isBusy = isDictationBusy,
+                    onExperimentalOpusChange = onExperimentalOpusChange,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
-        Text(
-            "App information",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
-            border = BorderStroke(1.dp, colorScheme.outlineVariant)
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = colorScheme.primaryContainer,
-                        modifier = Modifier.size(104.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                            contentDescription = null,
-                            tint = Color.Black,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(4.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("VoFlow", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text("AI Voice Dictation", style = MaterialTheme.typography.bodyMedium, color = colorScheme.onSurfaceVariant)
-                    }
-                    Box(
-                        modifier = Modifier.clip(MaterialTheme.shapes.medium).background(colorScheme.primaryContainer)
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colorScheme.onPrimaryContainer)
-                    }
+            SettingsPage.PERMISSIONS -> {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PermissionCard(
+                        title = "Microphone Access",
+                        description = "Captures the audio used for voice dictation.",
+                        icon = Icons.Rounded.Mic,
+                        isGranted = hasAudioPermission,
+                        actionButtonText = "Grant Audio Permission",
+                        testTagPrefix = "about_permission_audio",
+                        onActionClick = onRequestAudioPermission
+                    )
+                    PermissionCard(
+                        title = "Display Over Other Apps",
+                        description = "Allows the floating dictation button to appear above other apps.",
+                        icon = Icons.Rounded.Layers,
+                        isGranted = hasOverlayPermission,
+                        actionButtonText = "Allow Draw Over Apps",
+                        testTagPrefix = "about_permission_overlay",
+                        onActionClick = onRequestOverlayPermission
+                    )
+                    PermissionCard(
+                        title = "Accessibility Service",
+                        description = "Detects editable fields and inserts dictated text into the active app.",
+                        icon = Icons.Rounded.Accessibility,
+                        isGranted = hasAccessibilityPermission,
+                        actionButtonText = "Enable Accessibility",
+                        testTagPrefix = "about_permission_accessibility",
+                        onActionClick = onRequestAccessibilityPermission
+                    )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(20.dp))
-                Text("Developer", style = MaterialTheme.typography.labelLarge, color = colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                Spacer(modifier = Modifier.height(8.dp))
-
+            SettingsPage.APPEARANCE -> AppearanceSettings(
+                appearance, onAppearanceChange, dynamicColors, onDynamicColorsChange
+            )
+            SettingsPage.ABOUT -> {
                 Card(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jbuilds-g")))
-                    },
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerHighest)
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant)
                 ) {
-                    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(52.dp).clip(CircleShape).background(colorScheme.secondaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (githubAvatar != null) {
-                                Image(
-                                    bitmap = githubAvatar!!.asImageBitmap(),
-                                    contentDescription = "GitHub profile picture",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
-                                )
-                            } else {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = colorScheme.primaryContainer,
+                                modifier = Modifier.size(104.dp)
+                            ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.ic_github),
-                                    contentDescription = "GitHub profile",
-                                    tint = colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(28.dp)
+                                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(4.dp)
                                 )
                             }
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("VoFlow", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Text("AI Voice Dictation", style = MaterialTheme.typography.bodyMedium, color = colorScheme.onSurfaceVariant)
+                            }
+                            Box(
+                                modifier = Modifier.clip(MaterialTheme.shapes.medium).background(colorScheme.primaryContainer)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colorScheme.onPrimaryContainer)
+                            }
                         }
-                        Spacer(modifier = Modifier.weight(1f))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                githubProfile?.name ?: "JBuilds",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                "@${githubProfile?.login ?: "jbuilds-g"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant
-                            )
+
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text("Developer", style = MaterialTheme.typography.labelLarge, color = colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jbuilds-g")))
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerHighest)
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(52.dp).clip(CircleShape).background(colorScheme.secondaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (githubAvatar != null) {
+                                        Image(
+                                            bitmap = githubAvatar!!.asImageBitmap(),
+                                            contentDescription = "GitHub profile picture",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                        )
+                                    } else {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_github),
+                                            contentDescription = "GitHub profile",
+                                            tint = colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        githubProfile?.name ?: "JBuilds",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "@${githubProfile?.login ?: "jbuilds-g"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(onClick = { showLicenseDialog = true }, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium) {
+                                Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("MIT License", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jbuilds-g/VoFlow"))) },
+                                modifier = Modifier.weight(1f),
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_github),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("View Source", maxLines = 1)
+                            }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { showLicenseDialog = true }, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("MIT License", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jbuilds-g/VoFlow"))) },
-                        modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.medium
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_github),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("View Source", maxLines = 1)
-                    }
-                }
+                AboutArchitectureCard()
+            }
+
+            SettingsPage.DIAGNOSTICS -> {
+                DiagnosticLogsCard(
+                    expanded = true,
+                    entries = logEntries,
+                    onToggle = {},
+                    onClear = { DiagnosticLog.clear() },
+                    onCopy = {
+                        val text = logEntries.joinToString("\\n") { entry ->
+                            "${entry.timestamp}  ${entry.message}"
+                        }
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("VoFlow diagnostic logs", text))
+                        logsCopied = true
+                    },
+                    copyLabel = if (logsCopied) "Logs copied" else "Copy logs"
+                )
             }
         }
-
-        AboutArchitectureCard()
-
-        CollapsibleSettingsSection(
-            title = "Diagnostics & Logs",
-            subtitle = "Troubleshooting information for investigating issues",
-            expanded = diagnosticsExpanded,
-            onToggle = { diagnosticsExpanded = !diagnosticsExpanded }
-        ) {
-            DiagnosticLogsCard(
-                expanded = true,
-                entries = logEntries,
-                onToggle = {},
-                onClear = { DiagnosticLog.clear() },
-                onCopy = {
-                    val text = logEntries.joinToString("\\n") { entry ->
-                        "${entry.timestamp}  ${entry.message}"
-                    }
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("VoFlow diagnostic logs", text))
-                    logsCopied = true
-                },
-                copyLabel = if (logsCopied) "Logs copied" else "Copy logs"
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
     }
 
-    if (showLicenseDialog) {
+    if (page == SettingsPage.ABOUT && showLicenseDialog) {
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
             title = { Text("MIT License") },
@@ -429,68 +422,82 @@ SOFTWARE.""",
 
 
 @Composable
-private fun CollapsibleSettingsSection(
-    title: String,
-    subtitle: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    val colorScheme = MaterialTheme.colorScheme
+private fun SettingsIndex(onOpenPage: (SettingsPage) -> Unit) {
+    SettingsGroup("VoFlow") {
+        SettingsLink(SettingsPage.AI, "Gemini API key and model selection", Icons.Rounded.Security, onOpenPage)
+        SettingsLink(SettingsPage.DICTATION, "Transcription mode and audio options", Icons.Rounded.Mic, onOpenPage)
+        SettingsLink(SettingsPage.PERMISSIONS, "Microphone, overlay and accessibility access", Icons.Rounded.Accessibility, onOpenPage)
+    }
+    SettingsGroup("App") {
+        SettingsLink(SettingsPage.APPEARANCE, "Display mode and wallpaper colors", Icons.Rounded.Palette, onOpenPage)
+        SettingsLink(SettingsPage.DIAGNOSTICS, "View, copy or clear troubleshooting logs", Icons.Rounded.Tune, onOpenPage)
+        SettingsLink(SettingsPage.ABOUT, "Version, source and licenses", Icons.Rounded.Info, onOpenPage)
+    }
+}
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggle),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(
-                containerColor = if (expanded) colorScheme.secondaryContainer else colorScheme.surfaceContainer
-            ),
-            border = BorderStroke(1.dp, colorScheme.outlineVariant)
+@Composable
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            title,
+            modifier = Modifier.padding(start = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (expanded) colorScheme.onSecondaryContainer else colorScheme.onSurface
-                    )
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (expanded) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
-                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                    tint = if (expanded) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                content()
-            }
+            content()
         }
     }
 }
 
+@Composable
+private fun SettingsLink(page: SettingsPage, summary: String, icon: ImageVector, onOpenPage: (SettingsPage) -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(role = Role.Button) { onOpenPage(page) },
+        headlineContent = { Text(page.title, style = MaterialTheme.typography.titleMedium) },
+        supportingContent = { Text(summary) },
+        leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    )
+}
+
+@Composable
+private fun AppearanceSettings(
+    appearance: AppearanceMode,
+    onAppearanceChange: (AppearanceMode) -> Unit,
+    dynamicColors: Boolean,
+    onDynamicColorsChange: (Boolean) -> Unit
+) {
+    val rowColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    SettingsGroup("Display mode") {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            AppearanceMode.entries.forEach { mode ->
+                val selected = appearance == mode
+                ListItem(
+                    modifier = Modifier.selectable(selected, role = Role.RadioButton) { onAppearanceChange(mode) },
+                    headlineContent = { Text(mode.label) },
+                    trailingContent = { RadioButton(selected, onClick = null) },
+                    colors = rowColors
+                )
+            }
+        }
+    }
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        SettingsGroup("Color") {
+            ListItem(
+                modifier = Modifier.toggleable(dynamicColors, role = Role.Switch, onValueChange = onDynamicColorsChange),
+                headlineContent = { Text("Wallpaper colors") },
+                supportingContent = { Text("Use colors from your Android wallpaper") },
+                trailingContent = { StateIconSwitch(dynamicColors, onCheckedChange = null) },
+                colors = rowColors
+            )
+        }
+    }
+}
 
 private data class GithubProfile(
     val name: String?,

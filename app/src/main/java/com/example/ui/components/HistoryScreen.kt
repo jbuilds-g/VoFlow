@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.TranscriptionHistory
 import com.example.data.TranscriptionHistoryEntry
@@ -58,7 +60,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun HistoryScreen(modifier: Modifier = Modifier) {
+fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
     val context = LocalContext.current
     var entries by remember { mutableStateOf(emptyList<TranscriptionHistoryEntry>()) }
     var playingId by remember { mutableStateOf<String?>(null) }
@@ -126,7 +128,7 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
     }
 
     Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp),
+        modifier = modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 20.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -153,10 +155,11 @@ fun HistoryScreen(modifier: Modifier = Modifier) {
         Spacer(Modifier.height(16.dp))
 
         if (entries.isEmpty()) {
-            HistoryEmptyState(modifier = Modifier.fillMaxWidth().weight(1f))
+            HistoryEmptyState(modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = bottomPadding + 20.dp))
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(entries, key = { it.id }) { entry ->

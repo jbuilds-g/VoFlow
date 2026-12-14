@@ -29,8 +29,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -131,16 +129,10 @@ fun HeroStatusBar(
                         )
                     }
                 }
-                Switch(
+                StateIconSwitch(
                     checked = isOverlayRunning,
                     onCheckedChange = { onToggleOverlay(it) },
                     enabled = allPermissionsGranted,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colorScheme.onPrimary,
-                        checkedTrackColor = colorScheme.primary,
-                        uncheckedThumbColor = colorScheme.outline,
-                        uncheckedTrackColor = colorScheme.surfaceContainerHighest
-                    ),
                     modifier = Modifier.testTag("overlay_master_switch")
                 )
             }
