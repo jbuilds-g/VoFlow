@@ -89,22 +89,23 @@ jobs:
               if app == "voflow":
                   tap("Appearance")
                   tap("AMOLED")
+                  assert find("Wallpaper colors"), "Appearance settings did not open"
                   capture("appearance")
-                  back()
+                  tap("Back")
                   tap("AI & Models")
-                  # Focusing the credential field exercises resize and keyboard avoidance.
-                  for node in ui().iter("node"):
-                      if node.get("class") == "android.widget.EditText":
-                          touch(bounds(node))
-                          capture("keyboard")
-                          back()
-                          break
-                  back()
+                  assert find("Gemini model"), "AI settings did not open"
+                  capture("ai")
+                  tap("Back")
+                  tap("Permissions")
+                  assert find("Microphone Access"), "Permissions did not open"
+                  tap("Back")
                   tap("Diagnostics & logs")
-                  back()
+                  assert find("Diagnostics & logs", lambda xy: xy[1] < 100), "Diagnostics did not open"
+                  tap("Back")
                   tap("About VoFlow", scroll=True)
+                  assert find("About VoFlow", lambda xy: xy[1] < 100), "About did not open"
                   capture("about")
-                  back()
+                  tap("Back")
               else:
                   tap("Data & storage")
                   tap("Backup & restore")
@@ -123,6 +124,8 @@ jobs:
               print(f"{app}: compact destinations, settings routes, and wide navigation passed")
           except Exception:
               capture("failure")
+              Path(f"{app}-crash.log").write_bytes(run("logcat", "-d", "-b", "crash"))
+              print(shell("dumpsys", "activity", "activities")[-5000:])
               raise
           PY
       - name: Verify compact and wide layout
@@ -136,4 +139,6 @@ jobs:
         if: always()
         with:
           name: voflow-layout
-          path: voflow-*.png
+          path: |
+            voflow-*.png
+            voflow-crash.log
