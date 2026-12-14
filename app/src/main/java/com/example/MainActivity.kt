@@ -1,9 +1,9 @@
 package com.example
 
+import com.example.ui.theme.screenBackground
+import androidx.compose.ui.graphics.Color
 import android.content.Intent
 import android.net.Uri
-import com.example.service.OverlayState
-import com.example.service.OverlayService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -15,16 +15,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,42 +23,31 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -77,22 +56,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.service.OverlayService
+import com.example.service.OverlayState
+import com.example.ui.components.AppTopBar
+import com.example.ui.components.DashboardScreen
+import com.example.ui.components.FloatingTabBar
+import com.example.ui.components.HistoryScreen
 import com.example.ui.components.SettingsPage
 import com.example.ui.components.SettingsScreen
-import com.example.ui.components.HistoryScreen
-import com.example.ui.components.DashboardScreen
+import com.example.ui.components.SettingsTopBar
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.MyApplicationTheme
 
@@ -133,13 +110,16 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(uiState.feedbackMessage) {
                     uiState.feedbackMessage?.let { msg -> snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short); viewModel.clearFeedback() }
                 }
-                BoxWithConstraints(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.fillMaxSize().screenBackground()) {
                     val useRail = !inSettingsPage && maxWidth >= 840.dp && maxHeight >= 480.dp
                     val railWidth = 96.dp
                     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
                     if (useRail) {
-                        NavigationRail(modifier = Modifier.width(railWidth)) {
+                        NavigationRail(
+                            modifier = Modifier.fillMaxHeight().width(railWidth),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        ) {
                             AppDestination.entries.forEach { destination ->
                                 NavigationRailItem(
                                     selected = selectedDestination == destination,
@@ -153,7 +133,15 @@ class MainActivity : ComponentActivity() {
 
                     Scaffold(
                         modifier = Modifier.padding(start = if (useRail) railWidth else 0.dp),
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = if (inSettingsPage) MaterialTheme.colorScheme.background else Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        topBar = {
+                            if (selectedDestination == AppDestination.SETTINGS) {
+                                SettingsTopBar(settingsPage.title, onBack = goBack)
+                            } else {
+                                AppTopBar("VoFlow", R.drawable.ic_flow_logo)
+                            }
+                        },
                         bottomBar = {
                             if (!useRail && !inSettingsPage && !keyboardVisible) {
                                 Box(
@@ -161,9 +149,12 @@ class MainActivity : ComponentActivity() {
                                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    AppBottomNavigation(
-                                        selectedDestination = selectedDestination,
-                                        onDestinationSelected = { selectedDestination = it }
+                                    FloatingTabBar(
+                                        destinations = AppDestination.entries,
+                                        current = selectedDestination,
+                                        labelFor = { it.label },
+                                        iconFor = { it.icon },
+                                        onSelect = { selectedDestination = it }
                                     )
                                 }
                             }
@@ -225,9 +216,8 @@ class MainActivity : ComponentActivity() {
                                         dynamicColors = it
                                         appearancePrefs.edit().putBoolean("dynamic_color", it).apply()
                                     },
-                                    onBack = goBack,
                                     bottomPadding = bottomPadding,
-                                    modifier = Modifier.widthIn(max = 680.dp).fillMaxSize()
+                                    modifier = Modifier.widthIn(max = 640.dp).fillMaxSize()
                                 )
                                 AppDestination.HISTORY -> HistoryScreen(
                                     modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
@@ -258,139 +248,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); viewModel.refreshPermissionStates() }
 }
 
-private enum class AppDestination(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    HOME("Home", Icons.Outlined.Home, Icons.Filled.Home),
-    HISTORY("History", Icons.Outlined.History, Icons.Filled.History),
-    SETTINGS("Settings", Icons.Outlined.Settings, Icons.Filled.Settings)
-}
-
-@Composable
-private fun AppBottomNavigation(
-    selectedDestination: AppDestination,
-    onDestinationSelected: (AppDestination) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-
-    Surface(
-        modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-            .widthIn(max = 420.dp)
-            .fillMaxWidth(),
-        color = colorScheme.surfaceContainer,
-        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
-        tonalElevation = 3.dp,
-        shadowElevation = 10.dp,
-        shape = CircleShape
-    ) {
-        BoxWithConstraints(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
-            val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
-            val labelWidth = with(LocalDensity.current) {
-                rememberTextMeasurer().measure(selectedDestination.label, labelStyle).size.width.toDp()
-            }
-            val showLabel = maxWidth >= 184.dp + labelWidth
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppDestination.entries.forEach { destination ->
-                    ExpressivePillNavItem(
-                        destination = destination,
-                        selected = selectedDestination == destination,
-                        showLabel = showLabel,
-                        onClick = { onDestinationSelected(destination) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExpressivePillNavItem(
-    destination: AppDestination,
-    selected: Boolean,
-    showLabel: Boolean,
-    onClick: () -> Unit
-) {
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "navContainerColor"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "navContentColor"
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1f else 0.96f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "navScale"
-    )
-
-    Surface(
-        modifier = Modifier
-            .height(52.dp)
-            .widthIn(min = 56.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .semantics { this.selected = selected }
-            .clickable(
-                role = Role.Tab,
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
-        color = containerColor,
-        contentColor = contentColor,
-        shape = CircleShape
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = if (selected) 16.dp else 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = if (selected) destination.selectedIcon else destination.icon,
-                contentDescription = destination.label,
-                modifier = Modifier.size(22.dp)
-            )
-            AnimatedVisibility(
-                visible = selected && showLabel,
-                enter = expandHorizontally(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessLow
-                    )
-                ) + fadeIn(),
-                exit = shrinkHorizontally(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessLow
-                    )
-                ) + fadeOut()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = destination.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
+private enum class AppDestination(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Rounded.Home),
+    HISTORY("History", Icons.Rounded.History),
+    SETTINGS("Settings", Icons.Rounded.Settings)
 }

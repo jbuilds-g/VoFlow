@@ -128,7 +128,7 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
     }
 
     Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 20.dp),
+        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -155,11 +155,11 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
         Spacer(Modifier.height(16.dp))
 
         if (entries.isEmpty()) {
-            HistoryEmptyState(modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = bottomPadding + 20.dp))
+            HistoryEmptyState(modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = bottomPadding + 16.dp))
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
+                contentPadding = PaddingValues(bottom = bottomPadding + 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(entries, key = { it.id }) { entry ->

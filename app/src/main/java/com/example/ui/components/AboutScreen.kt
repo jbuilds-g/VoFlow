@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.foundation.BorderStroke
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -25,7 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +37,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Accessibility
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
@@ -134,7 +134,6 @@ internal fun SettingsScreen(
     onAppearanceChange: (AppearanceMode) -> Unit,
     dynamicColors: Boolean,
     onDynamicColorsChange: (Boolean) -> Unit,
-    onBack: () -> Unit,
     bottomPadding: Dp,
     modifier: Modifier = Modifier
 ) {
@@ -159,18 +158,10 @@ internal fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .widthIn(max = 680.dp)
             .verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPadding + 16.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Text(page.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-        }
-
         when (page) {
             SettingsPage.ROOT -> SettingsIndex(onOpenPage)
             SettingsPage.AI -> {
@@ -332,7 +323,7 @@ internal fun SettingsScreen(
                             OutlinedButton(onClick = { showLicenseDialog = true }, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium) {
                                 Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("MIT License", maxLines = 1)
+                                Text("Licenses")
                             }
                             OutlinedButton(
                                 onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/jbuilds-g/VoFlow"))) },
@@ -377,13 +368,14 @@ internal fun SettingsScreen(
     if (page == SettingsPage.ABOUT && showLicenseDialog) {
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
-            title = { Text("MIT License") },
+            title = { Text("Licenses") },
             text = {
+                val fontLicense = remember(context) {
+                    context.resources.openRawResource(R.raw.google_sans_flex_license).bufferedReader().use { it.readText() }
+                }
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(420.dp)
-                        .verticalScroll(rememberScrollState())
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
                         """MIT License
@@ -409,6 +401,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.""",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Text(fontLicense, style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
@@ -423,16 +416,18 @@ SOFTWARE.""",
 
 @Composable
 private fun SettingsIndex(onOpenPage: (SettingsPage) -> Unit) {
-    SettingsGroup("VoFlow") {
-        SettingsLink(SettingsPage.AI, "Gemini API key and model selection", Icons.Rounded.Security, onOpenPage)
-        SettingsLink(SettingsPage.DICTATION, "Transcription mode and audio options", Icons.Rounded.Mic, onOpenPage)
-        SettingsLink(SettingsPage.PERMISSIONS, "Microphone, overlay and accessibility access", Icons.Rounded.Accessibility, onOpenPage)
-    }
-    SettingsGroup("App") {
-        SettingsLink(SettingsPage.APPEARANCE, "Display mode and wallpaper colors", Icons.Rounded.Palette, onOpenPage)
-        SettingsLink(SettingsPage.DIAGNOSTICS, "View, copy or clear troubleshooting logs", Icons.Rounded.Tune, onOpenPage)
-        SettingsLink(SettingsPage.ABOUT, "Version, source and licenses", Icons.Rounded.Info, onOpenPage)
-    }
+    SettingsLinks("VoFlow",
+        SettingsLink(SettingsPage.AI, "Gemini API key and model selection", Icons.Rounded.Security),
+        SettingsLink(SettingsPage.DICTATION, "Transcription mode and audio options", Icons.Rounded.Mic),
+        SettingsLink(SettingsPage.PERMISSIONS, "Microphone, overlay and accessibility access", Icons.Rounded.Accessibility),
+        onNavigate = onOpenPage
+    )
+    SettingsLinks("App",
+        SettingsLink(SettingsPage.APPEARANCE, "Display mode and wallpaper colors", Icons.Rounded.Palette),
+        SettingsLink(SettingsPage.DIAGNOSTICS, "View, copy or clear troubleshooting logs", Icons.Rounded.Tune),
+        SettingsLink(SettingsPage.ABOUT, "Version, source and licenses", Icons.Rounded.Info),
+        onNavigate = onOpenPage
+    )
 }
 
 @Composable
@@ -453,16 +448,37 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     }
 }
 
+private data class SettingsLink(val page: SettingsPage, val summary: String, val icon: ImageVector)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SettingsLink(page: SettingsPage, summary: String, icon: ImageVector, onOpenPage: (SettingsPage) -> Unit) {
-    ListItem(
-        modifier = Modifier.clickable(role = Role.Button) { onOpenPage(page) },
-        headlineContent = { Text(page.title, style = MaterialTheme.typography.titleMedium) },
-        supportingContent = { Text(summary) },
-        leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    )
+private fun SettingsLinks(
+    title: String,
+    vararg links: SettingsLink,
+    onNavigate: (SettingsPage) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            modifier = Modifier.padding(start = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            links.forEachIndexed { index, link ->
+                SegmentedListItem(
+                    onClick = { onNavigate(link.page) },
+                    shapes = ListItemDefaults.segmentedShapes(index, links.size),
+                    modifier = Modifier.fillMaxWidth(),
+                    leadingContent = { Icon(link.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    supportingContent = { Text(link.summary) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) }
+                ) {
+                    Text(link.page.title, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+    }
 }
 
 @Composable

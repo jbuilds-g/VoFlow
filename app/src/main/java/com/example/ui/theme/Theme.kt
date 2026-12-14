@@ -1,9 +1,16 @@
 package com.example.ui.theme
 
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.background
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -29,6 +36,7 @@ internal enum class AppearanceMode(val label: String) {
     SYSTEM("System"), LIGHT("Light"), DARK("Dark"), AMOLED("AMOLED")
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MyApplicationTheme(
     appearance: AppearanceMode = AppearanceMode.SYSTEM,
@@ -61,12 +69,28 @@ internal fun MyApplicationTheme(
         }
     }
 
-    MaterialTheme(
+    MaterialExpressiveTheme(
+        motionScheme = MotionScheme.expressive(),
         colorScheme = if (appearance == AppearanceMode.AMOLED) {
             colorScheme.copy(background = Color.Black, surface = Color.Black)
         } else colorScheme,
         typography = Typography,
         shapes = VoFlowShapes,
         content = content
+    )
+}
+
+@Composable
+internal fun Modifier.screenBackground(): Modifier {
+    val colors = MaterialTheme.colorScheme
+    if (colors.background == Color.Black) return background(Color.Black)
+    return background(
+        brush = Brush.verticalGradient(
+            listOf(
+                colors.background,
+                colors.surfaceContainer,
+                colors.primary.copy(alpha = 0.1f).compositeOver(colors.background)
+            )
+        )
     )
 }

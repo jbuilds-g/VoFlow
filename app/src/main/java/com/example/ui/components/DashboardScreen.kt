@@ -106,21 +106,9 @@ fun DashboardScreen(
 
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = bottomPadding + 20.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPadding + 16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "Your voice, captured.",
-                style = MaterialTheme.typography.headlineSmall
-            )
-            Text(
-                "System-wide AI dictation, ready when you are.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
         // The in-app dictation test is the primary dashboard entry point.
         Card(
             modifier = Modifier.fillMaxWidth().animateContentSize().clickable { showQuickTest = !showQuickTest },
