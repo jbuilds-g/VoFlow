@@ -59,7 +59,7 @@ jobs:
 
           def tap(label, scroll=False):
               for _ in range(5 if scroll else 1):
-                  if xy := find(label):
+                  if xy := find(label, lambda xy: not scroll or 80 < xy[1] < xy[3] < 593):
                       touch(xy)
                       return xy
                   shell("input", "swipe", "100", "575", "100", "340", "320")
