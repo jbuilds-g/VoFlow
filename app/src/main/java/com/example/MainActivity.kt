@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
                             when {
                                 showDictationTest -> SettingsTopBar("Try voice dictation", onBack = goBack)
                                 selectedDestination == AppDestination.SETTINGS -> SettingsTopBar(settingsPage.title, onBack = goBack)
-                                else -> AppTopBar("VoFlow", R.drawable.ic_flow_logo)
+                                else -> AppTopBar("VoFlow")
                             }
                         },
                         bottomBar = {
