@@ -60,6 +60,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -264,16 +265,19 @@ internal fun SettingsScreen(
 
 @Composable
 private fun SettingsIndex(onOpenPage: (SettingsPage) -> Unit) {
-    SettingsLinks("VoFlow",
-        SettingsLink(SettingsPage.AI, "Gemini API key and model selection", Icons.Rounded.Security),
-        SettingsLink(SettingsPage.DICTATION, "Transcription mode and audio options", Icons.Rounded.Mic),
-        SettingsLink(SettingsPage.PERMISSIONS, "Microphone, overlay and accessibility access", Icons.Rounded.Accessibility),
+    val colors = MaterialTheme.colorScheme
+    SettingsLinks(
+        "VoFlow",
+        SettingsLink(SettingsPage.AI, "Gemini API key and model selection", Icons.Rounded.Security, colors.primaryContainer),
+        SettingsLink(SettingsPage.DICTATION, "Transcription mode and audio options", Icons.Rounded.Mic, colors.secondaryContainer),
+        SettingsLink(SettingsPage.PERMISSIONS, "Microphone, overlay and accessibility access", Icons.Rounded.Accessibility, colors.tertiaryContainer),
         onNavigate = onOpenPage
     )
-    SettingsLinks("App",
-        SettingsLink(SettingsPage.APPEARANCE, "Display mode and wallpaper colors", Icons.Rounded.Palette),
-        SettingsLink(SettingsPage.DIAGNOSTICS, "View, copy or clear troubleshooting logs", Icons.Rounded.Tune),
-        SettingsLink(SettingsPage.ABOUT, "Version, source and licenses", Icons.Rounded.Info),
+    SettingsLinks(
+        "App",
+        SettingsLink(SettingsPage.APPEARANCE, "Display mode and wallpaper colors", Icons.Rounded.Palette, colors.tertiaryContainer),
+        SettingsLink(SettingsPage.DIAGNOSTICS, "View, copy or clear troubleshooting logs", Icons.Rounded.Tune, colors.secondaryContainer),
+        SettingsLink(SettingsPage.ABOUT, "Version, source and licenses", Icons.Rounded.Info, colors.primaryContainer),
         onNavigate = onOpenPage
     )
 }
@@ -296,7 +300,12 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     }
 }
 
-private data class SettingsLink(val page: SettingsPage, val summary: String, val icon: ImageVector)
+private data class SettingsLink(
+    val page: SettingsPage,
+    val summary: String,
+    val icon: ImageVector,
+    val iconContainerColor: Color
+)
 
 @Composable
 private fun SettingsLinks(
@@ -311,15 +320,59 @@ private fun SettingsLinks(
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary
         )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             links.forEachIndexed { index, link ->
-                SettingsLinkRow(
-                    title = link.page.title,
-                    summary = link.summary,
-                    icon = link.icon,
-                    index = index,
-                    count = links.size
-                ) { onNavigate(link.page) }
+                val topCorner = if (index == 0) 24.dp else 8.dp
+                val bottomCorner = if (index == links.lastIndex) 24.dp else 8.dp
+                Surface(
+                    onClick = { onNavigate(link.page) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(
+                        topStart = topCorner,
+                        topEnd = topCorner,
+                        bottomStart = bottomCorner,
+                        bottomEnd = bottomCorner
+                    ),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.heightIn(min = 76.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(40.dp),
+                            shape = CircleShape,
+                            color = link.iconContainerColor,
+                            contentColor = contentColorFor(link.iconContainerColor)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(link.icon, contentDescription = null, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                link.page.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                link.summary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
     }
