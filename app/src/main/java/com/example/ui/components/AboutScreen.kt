@@ -19,6 +19,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +40,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Accessibility
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
@@ -53,7 +59,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -65,6 +70,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
@@ -490,15 +496,50 @@ private fun AppearanceSettings(
 ) {
     val rowColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     SettingsGroup("Display mode") {
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            AppearanceMode.entries.forEach { mode ->
-                val selected = appearance == mode
-                ListItem(
-                    modifier = Modifier.selectable(selected, role = Role.RadioButton) { onAppearanceChange(mode) },
-                    headlineContent = { Text(mode.label) },
-                    trailingContent = { RadioButton(selected, onClick = null) },
-                    colors = rowColors
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = if (maxWidth >= 304.dp * LocalDensity.current.fontScale) 4 else 2
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                maxItemsInEachRow = columns,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val colors = MaterialTheme.colorScheme
+                val shape = MaterialTheme.shapes.medium
+                AppearanceMode.entries.forEach { mode ->
+                    val selected = appearance == mode
+                    val icon = when (mode) {
+                        AppearanceMode.SYSTEM -> Icons.Rounded.Settings
+                        AppearanceMode.LIGHT -> Icons.Rounded.LightMode
+                        AppearanceMode.DARK -> Icons.Rounded.DarkMode
+                        AppearanceMode.AMOLED -> Icons.Rounded.Contrast
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f)
+                            .clip(shape)
+                            .selectable(selected, role = Role.RadioButton) { onAppearanceChange(mode) }
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(56.dp),
+                            shape = shape,
+                            color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                            contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                            border = if (selected) BorderStroke(2.dp, colors.primary) else null
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(icon, contentDescription = null)
+                            }
+                        }
+                        Text(
+                            mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
             }
         }
     }

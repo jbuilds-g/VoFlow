@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -45,7 +44,7 @@ internal fun <T> FloatingTabBar(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(modifier.padding(horizontal = 8.dp, vertical = 8.dp).widthIn(max = 420.dp)) {
+    BoxWithConstraints(modifier.widthIn(max = 420.dp)) {
         val colors = MaterialTheme.colorScheme
         val labelStyle = MaterialTheme.typography.labelLarge
         val iconTarget = 48.dp

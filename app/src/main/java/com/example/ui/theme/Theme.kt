@@ -72,7 +72,18 @@ internal fun MyApplicationTheme(
     MaterialExpressiveTheme(
         motionScheme = MotionScheme.expressive(),
         colorScheme = if (appearance == AppearanceMode.AMOLED) {
-            colorScheme.copy(background = Color.Black, surface = Color.Black)
+            colorScheme.copy(
+                background = Color.Black,
+                surface = Color.Black,
+                surfaceVariant = Color(0xFF121212),
+                surfaceDim = Color.Black,
+                surfaceBright = Color(0xFF1A1A1A),
+                surfaceContainerLowest = Color.Black,
+                surfaceContainerLow = Color(0xFF080808),
+                surfaceContainer = Color(0xFF101010),
+                surfaceContainerHigh = Color(0xFF161616),
+                surfaceContainerHighest = Color(0xFF1E1E1E)
+            )
         } else colorScheme,
         typography = Typography,
         shapes = VoFlowShapes,

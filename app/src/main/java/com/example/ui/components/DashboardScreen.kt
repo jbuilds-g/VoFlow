@@ -1,22 +1,17 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,11 +19,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Timer
@@ -51,6 +44,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -67,10 +63,8 @@ import java.util.Date
 fun DashboardScreen(
     uiState: MainUiState,
     onToggleOverlay: (Boolean) -> Unit,
-    onSandboxTextChange: (String) -> Unit,
-    onClearSandboxText: () -> Unit,
-    onCopySandboxText: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenDictationTest: () -> Unit,
+    onOpenApiSettings: () -> Unit,
     onRequestAudioPermission: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestAccessibilityPermission: () -> Unit,
@@ -81,7 +75,6 @@ fun DashboardScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var history by remember { mutableStateOf(TranscriptionHistory.getAll(context)) }
-    var showQuickTest by remember { mutableStateOf(false) }
 
     fun refreshHistory() {
         history = TranscriptionHistory.getAll(context)
@@ -109,9 +102,9 @@ fun DashboardScreen(
             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomPadding + 16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // The in-app dictation test is the primary dashboard entry point.
         Card(
-            modifier = Modifier.fillMaxWidth().animateContentSize().clickable { showQuickTest = !showQuickTest },
+            onClick = onOpenDictationTest,
+            modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -152,44 +145,53 @@ fun DashboardScreen(
                     )
                 }
                 Icon(
-                    if (showQuickTest) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (showQuickTest) "Collapse dictation test" else "Open dictation test",
+                    Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
         }
-        AnimatedVisibility(
-            visible = showQuickTest,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            VoiceSandboxSection(
-                uiState = uiState,
-                onTranscribedTextChange = onSandboxTextChange,
-                onClearText = onClearSandboxText,
-                onCopyText = onCopySandboxText,
-                onEnableMic = { onToggleOverlay(true) },
-                onOpenSettings = onOpenSettings,
-                onRequestAudioPermission = onRequestAudioPermission,
-                onRequestOverlayPermission = onRequestOverlayPermission,
-                onRequestAccessibilityPermission = onRequestAccessibilityPermission
-            )
-        }
-
         HeroStatusBar(
             isOverlayRunning = uiState.isOverlayServiceRunning,
-            allPermissionsGranted = allPermissionsGranted && uiState.hasValidApiKey,
-            onToggleOverlay = onToggleOverlay,
-            onOpenAbout = onOpenSettings
+            canEnableOverlay = allPermissionsGranted && uiState.hasValidApiKey,
+            onToggleOverlay = onToggleOverlay
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Activity", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
-                Text("Last 30 days", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DashboardHeading("Readiness")
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ReadinessRow("Microphone permission", uiState.hasAudioPermission, onRequestAudioPermission)
+                    ReadinessRow("Display over other apps", uiState.hasOverlayPermission, onRequestOverlayPermission)
+                    ReadinessRow("Accessibility service", uiState.hasAccessibilityPermission, onRequestAccessibilityPermission)
+                    ReadinessRow("Gemini API key", uiState.hasValidApiKey, onOpenApiSettings)
+                }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DashboardHeading("Activity", Modifier.weight(1f))
+                Text("Last ${TranscriptionHistory.RETENTION_DAYS} days", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            BoxWithConstraints {
+                val fontScale = LocalDensity.current.fontScale
+                val columns = when {
+                    maxWidth >= 328.dp * fontScale -> 3
+                    maxWidth >= 256.dp * fontScale -> 2
+                    else -> 1
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = columns,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     DashboardStatCard(
                         modifier = Modifier.weight(1f),
                         icon = { Icon(Icons.Rounded.History, contentDescription = null) },
@@ -202,15 +204,12 @@ fun DashboardScreen(
                         value = formatTotalDuration(totalDurationMs),
                         label = "Dictation time"
                     )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     DashboardStatCard(
                         modifier = Modifier.weight(1f),
                         icon = { Icon(Icons.Rounded.TextFields, contentDescription = null) },
                         value = String.format(Locale.getDefault(), "%,d", totalWords),
                         label = "Words"
                     )
-                    Spacer(Modifier.weight(1f))
                 }
             }
             if (history.isEmpty()) {
@@ -224,7 +223,7 @@ fun DashboardScreen(
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Recent transcriptions", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
+                DashboardHeading("Recent transcriptions", Modifier.weight(1f))
                 if (history.isNotEmpty()) {
                     TextButton(onClick = onOpenHistory) { Text("View all") }
                 }
@@ -261,33 +260,16 @@ fun DashboardScreen(
                 }
             }
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Readiness", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ReadinessRow("Microphone permission", uiState.hasAudioPermission, onRequestAudioPermission)
-                    ReadinessRow("Display over other apps", uiState.hasOverlayPermission, onRequestOverlayPermission)
-                    ReadinessRow("Accessibility service", uiState.hasAccessibilityPermission, onRequestAccessibilityPermission)
-                    ReadinessRow("Gemini API key", uiState.hasValidApiKey, onOpenSettings)
-                    if (!allPermissionsGranted || !uiState.hasValidApiKey) {
-                        Text(
-                            "Select a requirement to grant access or configure your API key.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
     }
+}
+
+@Composable
+private fun DashboardHeading(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+    )
 }
 
 @Composable
@@ -328,7 +310,7 @@ private fun DashboardStatCard(
 @Composable
 private fun ReadinessRow(label: String, isReady: Boolean, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
