@@ -123,6 +123,8 @@ internal fun SettingsLinkRow(
     first: Boolean = true,
     last: Boolean = true,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    showArrow: Boolean = true,
     leadingContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
@@ -131,17 +133,17 @@ internal fun SettingsLinkRow(
         summary = summary,
         first = first,
         last = last,
-        modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        modifier = modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         enabled = enabled,
         leadingContent = leadingContent,
-        trailingContent = {
+        trailingContent = if (showArrow) { {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowForward,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
+        } } else null
     )
 }
 
