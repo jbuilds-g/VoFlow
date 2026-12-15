@@ -7,33 +7,27 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,221 +67,138 @@ fun ApiKeySection(
     val colorScheme = MaterialTheme.colorScheme
     var passwordVisible by remember { mutableStateOf(false) }
 
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("api_key_section_card"),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+    SettingsGroup("API key", modifier) {
+        SettingsLinkRow(
+            title = "Get an API key",
+            summary = "Open Google AI Studio",
+            last = false,
+            leadingContent = { SettingsIcon(Icons.Rounded.Key) }
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(colorScheme.primaryContainer)
-                            .border(1.dp, colorScheme.primary.copy(alpha = 0.3f), MaterialTheme.shapes.medium),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = "API Key",
-                            tint = colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    Column {
-                        Text(
-                            text = "Google AI Studio API Key",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = colorScheme.onSurface
-                            )
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = colorScheme.outline,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = "Encrypted with AES-256 GCM in KeyStore",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // Get key web link
-                Row(
-                    modifier = Modifier
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable {
-                            val intent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://aistudio.google.com/app/apikey")
-                            )
-                            context.startActivity(intent)
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "Get Key",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = "Get Key from AI Studio",
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            // Input Field
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = onApiKeyChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("api_key_input_field"),
-                shape = MaterialTheme.shapes.medium,
-                placeholder = {
-                    Text(
-                        text = "Paste your Google AI Studio API key here",
-                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                singleLine = true,
-                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    focusManager.clearFocus()
-                    onValidateKey()
-                }),
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (passwordVisible) "Hide Key" else "Show Key",
-                                tint = colorScheme.outline
-                            )
-                        }
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colorScheme.surfaceContainerHighest,
-                    unfocusedContainerColor = colorScheme.surfaceContainerHighest,
-                    focusedBorderColor = colorScheme.primary,
-                    unfocusedBorderColor = colorScheme.outlineVariant,
-                    focusedTextColor = colorScheme.onSurface,
-                    unfocusedTextColor = colorScheme.onSurface
-                )
-            )
-
-            // Animated validation skeleton or status banner
-            AnimatedVisibility(
-                visible = isValidating,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                ApiKeyValidatingSkeleton()
-            }
-
-            AnimatedVisibility(
-                visible = !isValidating && validationResult != null,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                val isSuccess = isValidationSuccess == true
-                val bannerBg = if (isSuccess) colorScheme.primaryContainer else colorScheme.errorContainer
-                val bannerBorder = if (isSuccess) colorScheme.primary else colorScheme.error
-                val bannerContent = if (isSuccess) colorScheme.onPrimaryContainer else colorScheme.onErrorContainer
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(bannerBg)
-                        .border(1.dp, bannerBorder.copy(alpha = 0.4f), MaterialTheme.shapes.medium)
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = bannerContent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = validationResult.orEmpty(),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = bannerContent,
-                            fontWeight = FontWeight.Medium
-                        )
-                    )
-                }
-            }
-
-            // Save / Validate Action Button
-            Button(
-                onClick = {
-                    focusManager.clearFocus()
-                    onValidateKey()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("validate_save_key_button"),
-                shape = MaterialTheme.shapes.medium,
-                enabled = !isValidating && apiKey.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colorScheme.primary,
-                    contentColor = colorScheme.onPrimary,
-                    disabledContainerColor = colorScheme.surfaceContainerHighest,
-                    disabledContentColor = colorScheme.outline
-                )
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/app/apikey")))
+        }
+        SettingsCard(modifier = Modifier.testTag("api_key_section_card"), first = false) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = if (isValidating) "Validating with Gemini..." else "Save & Encrypt Key",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
+                    text = "Google AI Studio API key",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Saved keys are encrypted with Android Keystore.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = onApiKeyChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("api_key_input_field"),
+                    shape = MaterialTheme.shapes.medium,
+                    label = { Text("API key") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        focusManager.clearFocus()
+                        onValidateKey()
+                    }),
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (passwordVisible) "Hide Key" else "Show Key",
+                                    tint = colorScheme.outline
+                                )
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colorScheme.surfaceContainerHighest,
+                        unfocusedContainerColor = colorScheme.surfaceContainerHighest,
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outlineVariant,
+                        focusedTextColor = colorScheme.onSurface,
+                        unfocusedTextColor = colorScheme.onSurface
                     )
                 )
+
+                AnimatedVisibility(
+                    visible = isValidating,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    ApiKeyValidatingSkeleton()
+                }
+
+                AnimatedVisibility(
+                    visible = !isValidating && validationResult != null,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    val isSuccess = isValidationSuccess == true
+                    val bannerBg = if (isSuccess) colorScheme.primaryContainer else colorScheme.errorContainer
+                    val bannerBorder = if (isSuccess) colorScheme.primary else colorScheme.error
+                    val bannerContent = if (isSuccess) colorScheme.onPrimaryContainer else colorScheme.onErrorContainer
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(bannerBg)
+                            .border(1.dp, bannerBorder.copy(alpha = 0.4f), MaterialTheme.shapes.medium)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = bannerContent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = validationResult.orEmpty(),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = bannerContent,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        focusManager.clearFocus()
+                        onValidateKey()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("validate_save_key_button"),
+                    shape = MaterialTheme.shapes.medium,
+                    enabled = !isValidating && apiKey.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary,
+                        disabledContainerColor = colorScheme.surfaceContainerHighest,
+                        disabledContentColor = colorScheme.outline
+                    )
+                ) {
+                    Text(
+                        text = if (isValidating) "Validating with Gemini..." else "Save & Encrypt Key",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp
+                        )
+                    )
+                }
             }
         }
     }

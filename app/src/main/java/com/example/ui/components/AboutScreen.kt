@@ -1,36 +1,23 @@
 package com.example.ui.components
 
-import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.foundation.BorderStroke
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -51,16 +38,10 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
-import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -72,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
@@ -82,14 +62,10 @@ import com.example.R
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.DiagnosticLog
 import com.example.data.GeminiModel
 import com.example.ui.theme.AppearanceMode
@@ -206,7 +182,7 @@ internal fun SettingsScreen(
             }
 
             SettingsPage.PERMISSIONS -> {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SettingsGroup("Android permissions") {
                     PermissionCard(
                         title = "Microphone Access",
                         description = "Captures the audio used for voice dictation.",
@@ -214,7 +190,8 @@ internal fun SettingsScreen(
                         isGranted = hasAudioPermission,
                         actionButtonText = "Grant Audio Permission",
                         testTagPrefix = "about_permission_audio",
-                        onActionClick = onRequestAudioPermission
+                        onActionClick = onRequestAudioPermission,
+                        last = false
                     )
                     PermissionCard(
                         title = "Display Over Other Apps",
@@ -223,7 +200,9 @@ internal fun SettingsScreen(
                         isGranted = hasOverlayPermission,
                         actionButtonText = "Allow Draw Over Apps",
                         testTagPrefix = "about_permission_overlay",
-                        onActionClick = onRequestOverlayPermission
+                        onActionClick = onRequestOverlayPermission,
+                        first = false,
+                        last = false
                     )
                     PermissionCard(
                         title = "Accessibility Service",
@@ -232,7 +211,8 @@ internal fun SettingsScreen(
                         isGranted = hasAccessibilityPermission,
                         actionButtonText = "Enable Accessibility",
                         testTagPrefix = "about_permission_accessibility",
-                        onActionClick = onRequestAccessibilityPermission
+                        onActionClick = onRequestAccessibilityPermission,
+                        first = false
                     )
                 }
             }
@@ -244,12 +224,10 @@ internal fun SettingsScreen(
 
             SettingsPage.DIAGNOSTICS -> {
                 DiagnosticLogsCard(
-                    expanded = true,
                     entries = logEntries,
-                    onToggle = {},
                     onClear = { DiagnosticLog.clear() },
                     onCopy = {
-                        val text = logEntries.joinToString("\\n") { entry ->
+                        val text = logEntries.joinToString("\n") { entry ->
                             "${entry.timestamp}  ${entry.message}"
                         }
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -282,24 +260,6 @@ private fun SettingsIndex(onOpenPage: (SettingsPage) -> Unit) {
     )
 }
 
-@Composable
-private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            title,
-            modifier = Modifier.padding(start = 8.dp).semantics { heading() },
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Column(
-            modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            content()
-        }
-    }
-}
-
 private data class SettingsLink(
     val page: SettingsPage,
     val summary: String,
@@ -313,91 +273,16 @@ private fun SettingsLinks(
     vararg links: SettingsLink,
     onNavigate: (SettingsPage) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            modifier = Modifier.padding(start = 8.dp).semantics { heading() },
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            links.forEachIndexed { index, link ->
-                val topCorner = if (index == 0) 24.dp else 8.dp
-                val bottomCorner = if (index == links.lastIndex) 24.dp else 8.dp
-                Surface(
-                    onClick = { onNavigate(link.page) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(
-                        topStart = topCorner,
-                        topEnd = topCorner,
-                        bottomStart = bottomCorner,
-                        bottomEnd = bottomCorner
-                    ),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Row(
-                        modifier = Modifier.heightIn(min = 76.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(40.dp),
-                            shape = CircleShape,
-                            color = link.iconContainerColor,
-                            contentColor = contentColorFor(link.iconContainerColor)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(link.icon, contentDescription = null, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                link.page.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                link.summary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+    SettingsGroup(title) {
+        links.forEachIndexed { index, link ->
+            SettingsLinkRow(
+                title = link.page.title,
+                summary = link.summary,
+                first = index == 0,
+                last = index == links.lastIndex,
+                leadingContent = { SettingsIcon(link.icon, link.iconContainerColor) }
+            ) { onNavigate(link.page) }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun SettingsLinkRow(
-    title: String,
-    summary: String,
-    icon: ImageVector,
-    index: Int,
-    count: Int,
-    leadingContent: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit
-) {
-    SegmentedListItem(
-        onClick = onClick,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        modifier = Modifier.fillMaxWidth(),
-        leadingContent = leadingContent ?: { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-        supportingContent = { Text(summary) },
-        trailingContent = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) }
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -408,63 +293,31 @@ private fun AppearanceSettings(
     dynamicColors: Boolean,
     onDynamicColorsChange: (Boolean) -> Unit
 ) {
-    val rowColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    SettingsGroup("Display mode") {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = if (maxWidth >= 304.dp * LocalDensity.current.fontScale) 4 else 2
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().selectableGroup(),
-                maxItemsInEachRow = columns,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val colors = MaterialTheme.colorScheme
-                val shape = MaterialTheme.shapes.medium
-                AppearanceMode.entries.forEach { mode ->
-                    val selected = appearance == mode
-                    val icon = when (mode) {
-                        AppearanceMode.SYSTEM -> Icons.Rounded.Settings
-                        AppearanceMode.LIGHT -> Icons.Rounded.LightMode
-                        AppearanceMode.DARK -> Icons.Rounded.DarkMode
-                        AppearanceMode.AMOLED -> Icons.Rounded.Contrast
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f)
-                            .clip(shape)
-                            .selectable(selected, role = Role.RadioButton) { onAppearanceChange(mode) }
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(56.dp),
-                            shape = shape,
-                            color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
-                            contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                            border = if (selected) BorderStroke(2.dp, colors.primary) else null
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null)
-                            }
-                        }
-                        Text(
-                            mode.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
+    SettingsGroup("Display mode", Modifier.selectableGroup()) {
+        AppearanceMode.entries.forEachIndexed { index, mode ->
+            val icon = when (mode) {
+                AppearanceMode.SYSTEM -> Icons.Rounded.Settings
+                AppearanceMode.LIGHT -> Icons.Rounded.LightMode
+                AppearanceMode.DARK -> Icons.Rounded.DarkMode
+                AppearanceMode.AMOLED -> Icons.Rounded.Contrast
             }
+            SettingsChoiceRow(
+                title = mode.label,
+                selected = appearance == mode,
+                first = index == 0,
+                last = index == AppearanceMode.entries.lastIndex,
+                leadingContent = { SettingsIcon(icon, MaterialTheme.colorScheme.tertiaryContainer) }
+            ) { onAppearanceChange(mode) }
         }
     }
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
         SettingsGroup("Color") {
-            ListItem(
+            SettingsRow(
+                title = "Wallpaper colors",
+                summary = "Use colors from your Android wallpaper",
                 modifier = Modifier.toggleable(dynamicColors, role = Role.Switch, onValueChange = onDynamicColorsChange),
-                headlineContent = { Text("Wallpaper colors") },
-                supportingContent = { Text("Use colors from your Android wallpaper") },
-                trailingContent = { StateIconSwitch(dynamicColors, onCheckedChange = null) },
-                colors = rowColors
+                leadingContent = { SettingsIcon(Icons.Rounded.Palette, MaterialTheme.colorScheme.tertiaryContainer) },
+                trailingContent = { StateIconSwitch(dynamicColors, onCheckedChange = null) }
             )
         }
     }
@@ -549,23 +402,23 @@ private fun AboutVoFlow(profile: GithubProfile?, avatar: Bitmap?) {
         SettingsLinkRow(
             title = "Source code",
             summary = "View the VoFlow repository on GitHub",
-            icon = Icons.Rounded.Code,
-            index = 0,
-            count = 3
+            last = false,
+            leadingContent = { SettingsIcon(Icons.Rounded.Code) }
         ) { uriHandler.openUri("https://github.com/jbuilds-g/VoFlow") }
         SettingsLinkRow(
             title = profile?.name ?: "JBuilds",
             summary = "Developer · @${profile?.login ?: "jbuilds-g"}",
-            icon = Icons.Rounded.Person,
-            index = 1,
-            count = 3,
-            leadingContent = avatar?.let { bitmap ->
-                {
+            first = false,
+            last = false,
+            leadingContent = {
+                if (avatar == null) {
+                    SettingsIcon(Icons.Rounded.Person, MaterialTheme.colorScheme.secondaryContainer)
+                } else {
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = avatar.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(28.dp).clip(CircleShape)
+                        modifier = Modifier.size(40.dp).clip(CircleShape)
                     )
                 }
             }
@@ -573,9 +426,8 @@ private fun AboutVoFlow(profile: GithubProfile?, avatar: Bitmap?) {
         SettingsLinkRow(
             title = "Licenses & credits",
             summary = "Open-source licenses and Gemini attribution",
-            icon = Icons.Rounded.Description,
-            index = 2,
-            count = 3
+            first = false,
+            leadingContent = { SettingsIcon(Icons.Rounded.Description, MaterialTheme.colorScheme.tertiaryContainer) }
         ) { showLicenseDialog = true }
     }
 
@@ -630,76 +482,53 @@ SOFTWARE.""",
 
 @Composable
 private fun DiagnosticLogsCard(
-    expanded: Boolean,
     entries: List<DiagnosticLog.Entry>,
-    onToggle: () -> Unit,
     onClear: () -> Unit,
     onCopy: () -> Unit,
-    copyLabel: String,
-    modifier: Modifier = Modifier
+    copyLabel: String
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, colorScheme.outlineVariant),
-        onClick = onToggle
-    ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Technical Logs", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    Text(
-                        if (entries.isEmpty()) "No diagnostic events yet" else "${entries.size} recent event${if (entries.size == 1) "" else "s"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                }
-                if (expanded && entries.isNotEmpty()) {
-                    IconButton(onClick = onCopy) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = copyLabel)
+    val colors = MaterialTheme.colorScheme
+    SettingsGroup("Technical logs") {
+        SettingsRow(
+            title = if (entries.isEmpty()) "No diagnostic events yet" else
+                "${entries.size} recent event${if (entries.size == 1) "" else "s"}",
+            summary = "Logs stay in memory until VoFlow exits or you clear them. Keys, audio and transcripts are excluded.",
+            leadingContent = { SettingsIcon(Icons.Rounded.Tune, colors.secondaryContainer) },
+            last = entries.isEmpty()
+        )
+        if (entries.isNotEmpty()) {
+            SettingsRow(
+                title = copyLabel,
+                first = false,
+                last = false,
+                modifier = Modifier.clickable(role = Role.Button, onClick = onCopy),
+                leadingContent = { SettingsIcon(Icons.Rounded.ContentCopy, colors.secondaryContainer) }
+            )
+            SettingsRow(
+                title = "Clear logs",
+                first = false,
+                modifier = Modifier.clickable(role = Role.Button, onClick = onClear),
+                leadingContent = { SettingsIcon(Icons.Rounded.DeleteSweep, colors.errorContainer) }
+            )
+        }
+    }
+    if (entries.isNotEmpty()) {
+        SettingsGroup("Recent events") {
+            SettingsCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    entries.asReversed().forEach { entry ->
+                        Text(
+                            "${entry.timestamp}  ${entry.message}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
                     }
-                    IconButton(onClick = onClear) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear logs")
-                    }
-                }
-            }
-
-            if (expanded) {
-                Spacer(modifier = Modifier.height(12.dp))
-                if (entries.isEmpty()) {
-                    Text(
-                        "Logs record model selection, performance timings, device/thermal snapshots, Shizuku availability, fallback attempts, and errors. API keys, audio, and transcripts are never stored here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(240.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colorScheme.surface)
-                            .border(1.dp, colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        entries.asReversed().forEach { entry ->
-                            Text(
-                                "${entry.timestamp}  ${entry.message}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "Logs stay in memory and are cleared when the app process ends or when you clear them.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
