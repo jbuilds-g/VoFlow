@@ -82,6 +82,39 @@ class DictationTest {
         }
     }
 
+    @Test fun greetingsStayDictationEvenWhenSmartEditorAnswers() = runTest {
+        val greeting = "Yo, what's up?"
+        val reply = "Yo! Not much, just here and ready to help. What's up with you?"
+        var requests = 0
+        val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
+            val request = chain.request()
+            val json = org.json.JSONObject(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            val system = json.getJSONObject("systemInstruction").getJSONArray("parts")
+                .getJSONObject(0).getString("text")
+            assertTrue(system.contains("Never reply to greetings, answer questions"))
+            val input = json.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0)
+            val audio = input.has("inline_data")
+            if (!audio) assertEquals("Draft to edit (quoted): " + org.json.JSONObject.quote(greeting), input.getString("text"))
+            val result = org.json.JSONObject().put("text", if (audio) greeting else reply)
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body(result.toString().toResponseBody()).build()
+        }.build())
+        val clip = File.createTempFile("greeting", ".m4a")
+        try {
+            clip.writeText("mock audio")
+            for (mode in listOf("verbatim", "quick", "smart")) {
+                var fallback = false
+                val result = client.transcribeAudio("key", clip, mode) { fallback = true }
+                assertEquals(greeting, result.getOrThrow())
+                assertEquals(mode == "smart", fallback)
+            }
+            assertEquals(4, requests)
+        } finally {
+            clip.delete()
+        }
+    }
+
     @Test fun quickModeUsesOneRequestWithVocabularyAndSkipsThoughts() = runTest {
         var calls = 0
         val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
