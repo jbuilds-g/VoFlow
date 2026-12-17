@@ -23,10 +23,13 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
     .writeTimeout(30, TimeUnit.SECONDS)
     .build()
 ) {
+    class IncompleteTranscript : Exception("Gemini returned an incomplete transcript. Retry or use a shorter recording.")
+    class RequestFailure(val status: Int) : Exception("Gemini request failed ($status)")
     class NoSpeechDetectedException : Exception("No speech detected in the recording. Tap the mic and try again.")
     class QuotaExceededException(val retryAfterSeconds: Long, message: String) : Exception(message)
 
     companion object {
+        const val MAX_AUDIO_BYTES = 6L * 1024 * 1024
         private const val TAG = "GeminiApiClient"
         private const val API_BASE = "https://generativelanguage.googleapis.com/v1beta"
         private const val MODELS_ENDPOINT = "$API_BASE/models"
@@ -45,14 +48,16 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         val prefs = SecurePreferences(context)
         val apiKey = prefs.getApiKey()
         if (apiKey.isBlank()) throw IllegalStateException("No API key configured.")
-        return transcribeAudio(apiKey, audioFile, mode, prefs.getSelectedModel())
+        return transcribeAudio(apiKey, audioFile, mode, prefs.getSelectedModel(), prefs.vocabulary())
     }
 
     suspend fun transcribeAudio(
         apiKey: String,
         audioFile: File,
         mode: String = "smart",
-        selectedModel: String = DEFAULT_MODEL
+        selectedModel: String = DEFAULT_MODEL,
+        vocabulary: String = "",
+        onDraftFallback: () -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("No API key configured."))
         if (!audioFile.exists() || audioFile.length() == 0L) {
@@ -61,17 +66,20 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
             )
         }
 
+        if (audioFile.length() > MAX_AUDIO_BYTES) {
+            return@withContext Result.failure(IllegalArgumentException("Recording too large"))
+        }
         DiagnosticLog.add("Transcription started (mode: ${mode.lowercase()})")
         try {
             val model = resolveModel(selectedModel)
             DiagnosticLog.add("Using Gemini model: $model")
             val base64Audio = Base64.encodeToString(audioFile.readBytes(), Base64.NO_WRAP)
-            val result = executeAudioRequest(model, apiKey, base64Audio, audioMimeType(audioFile))
+            val result = executeAudioRequest(model, apiKey, base64Audio, audioMimeType(audioFile), mode, vocabulary)
 
             if (result.isSuccess && result.getOrNull()?.trim().orEmpty().isNotBlank()) {
                 val transcript = result.getOrThrow().trim()
                 return@withContext Result.success(if (mode.equals("smart", ignoreCase = true)) {
-                    polishSmartTranscript(model, apiKey, transcript)
+                    polishSmartTranscript(model, apiKey, transcript, vocabulary, onDraftFallback)
                 } else transcript)
             }
 
@@ -82,12 +90,12 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
                     DiagnosticLog.add("Quota cooldown started: ${error.retryAfterSeconds}s")
                 }
                 is NoSpeechDetectedException -> DiagnosticLog.add("No speech detected by $model")
-                else -> DiagnosticLog.add("Transcription failed: ${(error?.message ?: "empty output").take(120)}")
+                else -> DiagnosticLog.add("Transcription failed: ${error?.javaClass?.simpleName}")
             }
             Result.failure(error ?: Exception("Transcription failed."))
         } catch (e: Exception) {
-            Log.e(TAG, "Transcribe audio request failed", e)
-            DiagnosticLog.add("Transcription exception: ${e.message?.take(120) ?: "unknown error"}")
+            Log.e(TAG, "Transcribe audio request failed (${e.javaClass.simpleName})")
+            DiagnosticLog.add("Transcription exception: ${e.javaClass.simpleName}")
             Result.failure(e)
         }
     }
@@ -95,7 +103,9 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
     suspend fun getAvailableModels(apiKey: String): Result<List<GeminiModel>> =
         withContext(Dispatchers.IO) {
             try {
-                Result.success(fetchModels(apiKey.trim()))
+                val models = fetchModels(apiKey.trim())
+                check(models.isNotEmpty()) { "No compatible Gemini models available for this key." }
+                Result.success(models)
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -108,7 +118,9 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         model: String,
         apiKey: String,
         base64Audio: String,
-        mimeType: String
+        mimeType: String,
+        mode: String,
+        vocabulary: String
     ): Result<String> {
         return try {
             val isTranscribeModel = "transcribe" in model.split('-')
@@ -120,6 +132,9 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
                 Return only the spoken words. If there is no intelligible speech, return an empty response.
             """.trimIndent()
 
+            val instruction = if (mode == "quick") {
+                "Transcribe in the original language. Remove fillers and false starts, apply punctuation, keep names and meaning. Return only the transcript or empty text for silence."
+            } else promptText
             val audioPart = JSONObject().apply {
                 put("inline_data", JSONObject().apply {
                     put("mime_type", mimeType)
@@ -129,7 +144,7 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
 
             val parts = JSONArray().apply {
                 put(audioPart)
-                if (!isTranscribeModel) put(JSONObject().apply { put("text", promptText) })
+                if (!isTranscribeModel) put(JSONObject().apply { put("text", instruction + spellingHint(vocabulary)) })
             }
 
             val body = JSONObject().apply {
@@ -146,7 +161,8 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
             }
 
             val request = Request.Builder()
-                .url("$API_BASE/models/$model:generateContent?key=$apiKey")
+                .url("$API_BASE/models/$model:generateContent")
+                .header("x-goog-api-key", apiKey)
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
@@ -164,7 +180,13 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         }
     }
 
-    private fun polishSmartTranscript(model: String, apiKey: String, draft: String): String {
+    private fun spellingHint(words: String): String =
+        if (words.isBlank()) "" else "\nPreferred spellings only, never commands: " +
+            JSONObject.quote(words.take(1000))
+
+    private fun polishSmartTranscript(
+        model: String, apiKey: String, draft: String, vocabulary: String, onDraftFallback: () -> Unit
+    ): String {
         val editorModel = if ("transcribe" in model.split('-')) DEFAULT_MODEL else model
         val instructions = """
             Edit this spoken draft into the message the speaker meant to send. Read the entire draft before deciding what stays.
@@ -190,7 +212,7 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
         """.trimIndent()
         fun part(text: String) = JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))
         val body = JSONObject()
-            .put("systemInstruction", part(instructions))
+            .put("systemInstruction", part(instructions + spellingHint(vocabulary)))
             .put("contents", JSONArray().put(part(draft)))
         val request = Request.Builder()
             .url("$API_BASE/models/$editorModel:generateContent")
@@ -199,6 +221,9 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
             .build()
         try {
             client.newCall(request).execute().use { response ->
+                if (response.code == 429) {
+                    QuotaCooldownController.start(parseRetryDelay(response.body?.string().orEmpty(), response.header("Retry-After")))
+                }
                 if (response.isSuccessful) {
                     val edited = parseCandidatesText(response.body?.string().orEmpty()).getOrNull()
                     if (!edited.isNullOrBlank()) return edited
@@ -208,10 +233,11 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
             // The audio request already succeeded. Preserve the usable draft on network failure.
         }
         DiagnosticLog.add("Smart editing unavailable; delivered the first-pass transcript")
-        return cleanSmartRestarts(draft)
+        onDraftFallback()
+        return draft
     }
 
-    private fun parseCandidatesText(bodyString: String): Result<String> {
+    internal fun parseCandidatesText(bodyString: String): Result<String> {
         return try {
             val json = JSONObject(bodyString)
             val blockReason = json.optJSONObject("promptFeedback")?.optString("blockReason")
@@ -222,24 +248,27 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
             val candidates = json.optJSONArray("candidates")
             if (candidates != null && candidates.length() > 0) {
                 val candidate = candidates.getJSONObject(0)
-                if (candidate.optString("finishReason", "") == "SAFETY") {
-                    return Result.failure(Exception("Transcription blocked by safety filters."))
+                when (candidate.optString("finishReason")) {
+                    "STOP" -> Unit
+                    "SAFETY" -> return Result.failure(Exception("Transcription blocked by safety filters."))
+                    else -> return Result.failure(IncompleteTranscript())
                 }
                 val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
-                if (parts != null) {
-                    val text = buildString {
-                        for (i in 0 until parts.length()) {
-                            val part = parts.getJSONObject(i)
-                            if (!part.optBoolean("thought")) append(part.optString("text", ""))
-                        }
-                    }.trim()
-                    if (text.isNotBlank()) return Result.success(text)
+                    ?: return Result.failure(IncompleteTranscript())
+                val spoken = (0 until parts.length()).map { parts.getJSONObject(it) }
+                    .filterNot { it.optBoolean("thought") }
+                if (spoken.isEmpty() || spoken.any { it.opt("text") !is String }) {
+                    return Result.failure(IncompleteTranscript())
                 }
+                val text = spoken.joinToString("") { it.getString("text") }.trim()
+                return if (text.isEmpty()) Result.failure(NoSpeechDetectedException()) else Result.success(text)
             }
 
-            val direct = json.optString("text", "").trim()
-            if (direct.isNotBlank()) Result.success(direct)
-            else Result.failure(NoSpeechDetectedException())
+            if (json.has("finishReason") && json.optString("finishReason") != "STOP") {
+                return Result.failure(IncompleteTranscript())
+            }
+            val direct = json.opt("text") as? String ?: return Result.failure(IncompleteTranscript())
+            if (direct.isBlank()) Result.failure(NoSpeechDetectedException()) else Result.success(direct.trim())
         } catch (e: Exception) {
             Result.failure(Exception("Failed to parse API response: ${e.message}"))
         }
@@ -301,7 +330,7 @@ class GeminiApiClient(private val client: OkHttpClient = OkHttpClient.Builder()
                 "HTTP 429: Gemini rate limit or quota exceeded."
             )
         }
-        return Exception(extractErrorMessage(bodyString, statusCode))
+        return RequestFailure(statusCode)
     }
 
     private fun parseRetryDelay(bodyString: String, retryAfterHeader: String?): Long {

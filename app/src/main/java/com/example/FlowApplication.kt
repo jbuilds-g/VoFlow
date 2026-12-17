@@ -1,5 +1,6 @@
 package com.example
 
+import kotlinx.coroutines.launch
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,7 +12,7 @@ class FlowApplication : Application() {
 
     companion object {
         const val OVERLAY_CHANNEL_ID = "wispr_flow_overlay_channel"
-        const val OVERLAY_CHANNEL_NAME = "Wispr Flow Overlay Service"
+        const val OVERLAY_CHANNEL_NAME = "VoFlow Overlay Service"
         lateinit var instance: FlowApplication
             private set
     }
@@ -19,7 +20,9 @@ class FlowApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        TranscriptionHistory.initialize(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            TranscriptionHistory.initialize(this@FlowApplication)
+        }
         createNotificationChannels()
     }
 
@@ -30,7 +33,7 @@ class FlowApplication : Application() {
                 OVERLAY_CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Shows ongoing status of Wispr Flow overlay dictation button"
+                description = "Shows ongoing status of VoFlow overlay dictation button"
                 setShowBadge(false)
             }
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

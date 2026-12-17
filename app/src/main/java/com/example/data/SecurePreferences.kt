@@ -85,6 +85,14 @@ class SecurePreferences(context: Context) {
         prefs.edit().putBoolean(KEY_OVERLAY_ACTIVE, active).apply()
     }
 
+    fun privateMode() = prefs.getBoolean("private_mode", false)
+    fun setPrivateMode(enabled: Boolean) = prefs.edit().putBoolean("private_mode", enabled).apply()
+    fun vocabulary() = runCatching { secure?.getString("vocabulary", "").orEmpty() }.getOrDefault("")
+    fun setVocabulary(words: String): Boolean {
+        val store = secure ?: return false
+        return runCatching { store.edit().putString("vocabulary", words.take(1000)).apply() }.isSuccess
+    }
+
     fun getTranscriptionMode(): String = prefs.getString(KEY_TRANSCRIPTION_MODE, "smart") ?: "smart"
 
     fun setTranscriptionMode(mode: String) {

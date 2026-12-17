@@ -9,6 +9,8 @@ It combines a floating microphone control, Android's microphone foreground-servi
 - System-wide voice dictation from a floating microphone button.
 - AI transcription through Gemini models.
 - Smart dictation mode that cleans up filler words, false starts, punctuation, and obvious transcription mistakes while preserving the speaker's intent.
+- Quick mode requests cleanup in one pass on general Gemini models. Dedicated transcription models use verbatim output in Quick mode.
+- Preferred spellings can be entered in Dictation settings. They are sent with text prompts, including the second Smart request for dedicated transcription models.
 - Verbatim transcription mode when the original wording should be preserved.
 - Automatic injection of transcribed text into supported focused text fields.
 - Clipboard fallback when direct text injection is unavailable.
@@ -21,11 +23,11 @@ It combines a floating microphone control, Android's microphone foreground-servi
 ## How It Works
 
 1. The user starts a recording from the floating microphone control.
-2. VoFlow captures audio as an AAC/M4A recording.
+2. VoFlow captures audio as AAC/M4A or experimental Opus/Ogg. Cancel discards the take. Recording stops automatically at ten minutes and uploads are limited to 6 MiB.
 3. The recording is sent to the selected Gemini transcription model.
-4. Gemini returns the transcription.
-5. VoFlow injects the result into the currently focused text field when possible.
-6. If direct injection is unavailable, the text can fall back to the clipboard.
+4. Gemini returns the transcription. Smart requests a second editing pass and keeps the complete draft if editing fails.
+5. VoFlow injects the result into the original editor if it still has focus. Undo is available briefly for supported edits and checks the field, text and cursor before restoring the original.
+6. If insertion cannot be confirmed, check the field before choosing Insert or Copy.
 
 The app keeps the recording pipeline intentionally small: audio capture is handled by Android's `MediaRecorder`, while network communication uses OkHttp.
 
@@ -93,13 +95,13 @@ The source namespace remains `com.example` for compatibility with the current pr
 
 ## Building
 
-Open the project in Android Studio with a recent Android SDK and JDK 17 installation.
+Open the project in Android Studio with a recent Android SDK and JDK 17 installation. The command line examples use Gradle 9.3.1. Run `gradle :app:testDebugUnitTest` for regression tests.
 
 The project currently uses:
 
 - Android Gradle Plugin 9.1.1
 - Kotlin 2.2.10
-- Compile SDK 36.1
+- Compile SDK 37
 - Target SDK 36
 - Minimum SDK 24
 - Java 17
@@ -107,13 +109,13 @@ The project currently uses:
 For a local debug build:
 
 ```bash
-./gradlew assembleDebug
+gradle assembleDebug
 ```
 
 For a release build:
 
 ```bash
-./gradlew assembleRelease
+gradle assembleRelease
 ```
 
 Release builds use R8 code shrinking and resource shrinking and produce ABI-specific APKs for:
@@ -144,6 +146,8 @@ Do not commit keystores, passwords, API keys, or other credentials.
 
 VoFlow is designed to keep application data local wherever possible.
 
+- Successful recordings and transcripts are saved locally by default. VoFlow cleans up indexed entries older than 30 days at startup and when accessing history. If both indexes are unreadable, automatic deletion and new history saves pause to protect existing audio.
+- Private mode skips history for new recordings. Temporary audio is still needed during recording and retry. Gemini still receives audio and any applicable preferred spellings.
 - API credentials are stored using Android secure preferences.
 - Diagnostic logs are kept locally in memory.
 - API keys, audio recordings, transcripts, and request bodies are not written to the diagnostic log.
@@ -181,7 +185,7 @@ The project follows a few simple rules:
 
 ## Status
 
-**Version:** 1.0.0  
+**Version:** 1.1.0
 **Application ID:** `com.jbuilds.voflow`
 
 VoFlow is under active development.

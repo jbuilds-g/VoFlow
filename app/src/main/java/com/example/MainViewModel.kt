@@ -1,9 +1,6 @@
 package com.example
 
 import android.app.Application
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
@@ -27,6 +24,8 @@ data class MainUiState(
     val hasOverlayPermission: Boolean = false,
     val hasAccessibilityPermission: Boolean = false,
     val isOverlayServiceRunning: Boolean = false,
+    val privateMode: Boolean = false,
+    val vocabulary: String = "",
     val apiKey: String = "",
     val hasValidApiKey: Boolean = false,
     val isValidatingApiKey: Boolean = false,
@@ -50,6 +49,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         MainUiState(
+            privateMode = securePreferences.privateMode(),
+            vocabulary = securePreferences.vocabulary(),
             apiKey = securePreferences.getApiKey(),
             hasValidApiKey = securePreferences.hasValidApiKey(),
             transcriptionMode = securePreferences.getTranscriptionMode(),
@@ -97,7 +98,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 !securePreferences.setApiKey(key) -> "Could not save the key to secure storage. Try again."
                 else -> null
             }
-            if (error == null) modelLoadJob?.cancel()
+            if (error == null) {
+                modelLoadJob?.cancel()
+                reconcileModel(result.getOrThrow())
+            }
             _uiState.update {
                 val validated = it.copy(
                     isValidatingApiKey = false,
@@ -121,6 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isLoadingModels = true, modelsLoadError = null) }
         modelLoadJob = viewModelScope.launch {
             val result = geminiApiClient.getAvailableModels(key)
+            result.onSuccess(::reconcileModel)
             _uiState.update {
                 it.copy(
                     isLoadingModels = false,
@@ -131,6 +136,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    private fun reconcileModel(models: List<GeminiModel>) {
+        if (models.isEmpty() || models.any { it.id == _uiState.value.selectedModel }) return
+        val id = models.firstOrNull { it.id == GeminiApiClient.DEFAULT_MODEL }?.id ?: models.first().id
+        securePreferences.setSelectedModel(id)
+        _uiState.update { it.copy(selectedModel = id, feedbackMessage = "Previous model unavailable. Using $id.") }
+    }
+
+    fun setPrivateMode(enabled: Boolean) {
+        securePreferences.setPrivateMode(enabled)
+        _uiState.update { it.copy(privateMode = enabled) }
+    }
+
+    fun setVocabulary(words: String) {
+        if (securePreferences.setVocabulary(words)) _uiState.update { it.copy(vocabulary = words.take(1000)) }
+        else _uiState.update { it.copy(feedbackMessage = "Secure storage unavailable.") }
     }
 
     fun setSelectedModel(model: String) {
@@ -159,6 +181,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSandboxText(newText: String) { _uiState.update { it.copy(sandboxTranscribedText = newText) } }
     fun clearSandboxText() { _uiState.update { it.copy(sandboxTranscribedText = "") } }
-    fun copySandboxText() { val text = _uiState.value.sandboxTranscribedText; if (text.isNotBlank()) { val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; clipboard.setPrimaryClip(ClipData.newPlainText("AuraVoice", text)); _uiState.update { it.copy(feedbackMessage = "Text copied to clipboard") } } }
+    fun copySandboxText() {
+        val text = _uiState.value.sandboxTranscribedText
+        if (text.isBlank()) return
+        copyDictation(getApplication<Application>(), text)
+        _uiState.update { it.copy(feedbackMessage = "Text copied to clipboard") }
+    }
     fun clearFeedback() { _uiState.update { it.copy(feedbackMessage = null) } }
 }

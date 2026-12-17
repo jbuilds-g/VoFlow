@@ -35,8 +35,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import com.example.service.OverlayState
-import com.example.service.OverlayService
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,9 +48,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.MainUiState
 import com.example.data.TranscriptionHistory
 import java.util.Locale
@@ -73,23 +68,12 @@ fun DashboardScreen(
     bottomPadding: Dp = 0.dp
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var history by remember { mutableStateOf(TranscriptionHistory.getAll(context)) }
-
-    fun refreshHistory() {
-        history = TranscriptionHistory.getAll(context)
-    }
-
-    val overlayState by OverlayService.overlayState.collectAsState()
-    LaunchedEffect(overlayState) {
-        if (overlayState == OverlayState.SUCCESS || overlayState == OverlayState.COPY) refreshHistory()
-    }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshHistory()
+    var history by remember { mutableStateOf(emptyList<com.example.data.TranscriptionHistoryEntry>()) }
+    val revision by TranscriptionHistory.changes.collectAsState()
+    LaunchedEffect(revision) {
+        history = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            TranscriptionHistory.getAll(context)
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val allPermissionsGranted = uiState.hasAudioPermission &&

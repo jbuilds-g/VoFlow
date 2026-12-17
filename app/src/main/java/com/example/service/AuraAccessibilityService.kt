@@ -88,6 +88,7 @@ class AuraAccessibilityService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        undo?.let { if (invalidatesEditor(event, it.editor)) forgetUndo() }
         val editor = capturedEditor
         if (editor != null && invalidatesEditor(event, editor)) {
             DiagnosticLog.add("Dictation target changed (event ${event.eventType}, change ${event.contentChangeTypes})")
@@ -167,6 +168,7 @@ class AuraAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         capturedEditor = null
+        forgetUndo()
         lastFocusEventEditor = null
         Log.w(TAG, "AuraAccessibilityService interrupted.")
     }
@@ -193,6 +195,54 @@ class AuraAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private data class Undo(
+        val editor: Editor, val original: String, val start: Int, val end: Int, val edit: SelectionEdit
+    )
+    private var undo: Undo? = null
+    private var imePending = false
+
+    fun forgetUndo() { undo = null }
+    fun hasUndo() = undo != null
+
+    private fun matches(node: AccessibilityNodeInfo, expected: Editor): Boolean =
+        node.isFocused && node.isEditable && node.isEnabled && !node.isPassword &&
+            node == expected.node && node.windowId == expected.node.windowId &&
+            node.window?.title?.toString() == expected.windowTitle &&
+            node.packageName != null && node.packageName == expected.node.packageName &&
+            node.viewIdResourceName == expected.node.viewIdResourceName && editorPane(node) == expected.pane
+
+    fun undoLast(): Boolean {
+        val saved = undo ?: return false
+        forgetUndo()
+        val node = focusedEditor() ?: return false
+        if (!node.refresh() || !matches(node, saved.editor) || node.text?.toString() != saved.edit.text ||
+            node.textSelectionStart != saved.edit.cursor || node.textSelectionEnd != saved.edit.cursor) return false
+        if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, saved.original)
+            })) return false
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, saved.start)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, saved.end)
+        })
+        return true
+    }
+
+    // IME commitText has no acknowledgement. Do not resend an unconfirmed commit.
+    suspend fun confirmDelivery(): Boolean {
+        if (!imePending) return true
+        imePending = false
+        val saved = undo ?: return false
+        repeat(3) {
+            kotlinx.coroutines.delay(80)
+            if (undo !== saved) return false
+            val node = focusedEditor()
+            if (node != null && node.refresh() && matches(node, saved.editor) &&
+                node.text?.toString() == saved.edit.text) return true
+        }
+        forgetUndo()
+        return false
+    }
+
     private var capturedEditor: Editor? = null
     private var lastFocusEventEditor: AccessibilityNodeInfo? = null
 
@@ -215,6 +265,8 @@ class AuraAccessibilityService : AccessibilityService() {
     }
 
     fun captureEditor() {
+        forgetUndo()
+        imePending = false
         capturedEditor = focusedEditor()?.let { node ->
             val input = if (Build.VERSION.SDK_INT >= 33) inputMethod?.currentInputEditorInfo else null
             Editor(node, node.window?.title?.toString(), input?.takeIf { it.packageName == node.packageName?.toString() }, editorPane(node))
@@ -253,14 +305,19 @@ class AuraAccessibilityService : AccessibilityService() {
         val node = focusedEditor() ?: return false
         if (!node.refresh()) return false
         capturedEditor = null
-        if (!node.isFocused || !node.isEditable || node.isPassword ||
-            node != expected.node || node.windowId != expected.node.windowId ||
-            node.window?.title?.toString() != expected.windowTitle ||
-            node.packageName == null || node.packageName != expected.node.packageName ||
-            node.viewIdResourceName != expected.node.viewIdResourceName || editorPane(node) != expected.pane) {
+        if (!matches(node, expected)) {
             DiagnosticLog.add("Automatic insertion stopped because the editor identity changed")
             return false
         }
+
+        val hint = Build.VERSION.SDK_INT >= 26 && node.isShowingHintText
+        val original = if (hint) "" else node.text?.toString().orEmpty()
+        val start = node.textSelectionStart
+        val end = node.textSelectionEnd
+        val snapshot = if (start in 0..original.length && end in 0..original.length &&
+            (hint || node.text != null)) {
+            selectionEdit(original, start, end, newText)?.let { Undo(expected, original, start, end, it) }
+        } else null
 
         // IME commit works with rich editors that do not implement ACTION_SET_TEXT or
         // expose selection offsets. Android applies it at the current selection.
@@ -271,6 +328,8 @@ class AuraAccessibilityService : AccessibilityService() {
                 val append = !node.isShowingHintText && previous.isNotEmpty() &&
                     node.textSelectionStart == previous.length && node.textSelectionEnd == previous.length &&
                     !previous.last().isWhitespace()
+                undo = snapshot
+                imePending = true
                 connection.commitText(if (append) " $newText" else newText, 1, null)
                 return true
             }
@@ -288,6 +347,7 @@ class AuraAccessibilityService : AccessibilityService() {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, edit.text)
         })
         if (inserted) {
+            undo = snapshot
             node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, edit.cursor)
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, edit.cursor)

@@ -26,6 +26,9 @@ object TranscriptionHistory {
     @Volatile
     private var historyDirectory: File? = null
 
+    private val updates = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val changes: kotlinx.coroutines.flow.StateFlow<Long> = updates
+
     @Synchronized
     fun initialize(context: Context) {
         val directory = File(context.applicationContext.filesDir, DIRECTORY_NAME)
@@ -49,7 +52,7 @@ object TranscriptionHistory {
         if (!sourceAudioFile.exists() || sourceAudioFile.length() <= 0L || text.isBlank()) return null
 
         val directory = requireNotNull(historyDirectory)
-        cleanupExpired(timestampMs)
+        if (!cleanupExpired(timestampMs)) return null
 
         val id = UUID.randomUUID().toString()
         val extension = sourceAudioFile.extension.lowercase().takeIf { it == "ogg" } ?: "m4a"
@@ -67,8 +70,8 @@ object TranscriptionHistory {
         )
 
         try {
+            val updatedEntries = requireNotNull(readEntries()) + entry
             sourceAudioFile.copyTo(destination, overwrite = false)
-            val updatedEntries = readEntries().filter { it.timestampMs > timestampMs - retentionWindowMs() } + entry
             writeEntries(updatedEntries.sortedByDescending { it.timestampMs })
             sourceAudioFile.delete()
             return entry
@@ -78,11 +81,13 @@ object TranscriptionHistory {
         }
     }
 
+    fun getAll(context: Context) = load(context).orEmpty()
+
     @Synchronized
-    fun getAll(context: Context): List<TranscriptionHistoryEntry> {
+    fun load(context: Context): List<TranscriptionHistoryEntry>? {
         initializeIfNeeded(context)
         cleanupExpired()
-        return readEntries().sortedByDescending { it.timestampMs }
+        return readEntries()?.sortedByDescending { it.timestampMs }
     }
 
     fun getAudioFile(context: Context, entry: TranscriptionHistoryEntry): File? {
@@ -94,43 +99,36 @@ object TranscriptionHistory {
     @Synchronized
     fun delete(context: Context, id: String): Boolean {
         initializeIfNeeded(context)
-        val entries = readEntries()
+        val entries = readEntries() ?: return false
         val entry = entries.firstOrNull { it.id == id } ?: return false
         val directory = requireNotNull(historyDirectory)
-        File(directory, entry.audioFileName).delete()
-        writeEntries(entries.filterNot { it.id == id })
-        return true
+        return runCatching {
+            writeEntries(entries.filterNot { it.id == id })
+            val audio = File(directory, entry.audioFileName)
+            !audio.exists() || audio.delete()
+        }.getOrDefault(false)
     }
 
     @Synchronized
     fun clear(context: Context) {
         initializeIfNeeded(context)
         val directory = requireNotNull(historyDirectory)
-        readEntries().forEach { File(directory, it.audioFileName).delete() }
-        directory.listFiles()
-            ?.filter { it.isFile && it.name != INDEX_FILE_NAME }
-            ?.forEach { it.delete() }
         writeEntries(emptyList())
+        directory.listFiles()?.filter { it.extension in setOf("ogg", "m4a") }
+            ?.forEach { check(it.delete()) }
     }
 
+    // Missing or malformed metadata is never permission to delete audio.
     @Synchronized
-    fun cleanupExpired(nowMs: Long = System.currentTimeMillis()) {
-        val directory = historyDirectory ?: return
-        val cutoff = nowMs - retentionWindowMs()
-        val entries = readEntries()
-        val retained = entries.filter { it.timestampMs > cutoff }
-
-        entries.filter { it.timestampMs <= cutoff }
-            .forEach { File(directory, it.audioFileName).delete() }
-
-        val referencedAudio = retained.mapTo(HashSet()) { it.audioFileName }
-        directory.listFiles()
-            ?.filter { it.isFile && (it.name.endsWith(".m4a", ignoreCase = true) || it.name.endsWith(".ogg", ignoreCase = true)) && it.name !in referencedAudio }
-            ?.forEach { it.delete() }
-
-        if (retained.size != entries.size) {
-            writeEntries(retained.sortedByDescending { it.timestampMs })
-        }
+    fun cleanupExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val directory = historyDirectory ?: return false
+        val entries = readEntries() ?: return false
+        val (expired, retained) = entries.partition { it.timestampMs <= nowMs - retentionWindowMs() }
+        if (expired.isEmpty()) return true
+        return runCatching {
+            writeEntries(retained)
+            expired.forEach { File(directory, it.audioFileName).delete() }
+        }.isSuccess
     }
 
     private fun initializeIfNeeded(context: Context) {
@@ -141,24 +139,23 @@ object TranscriptionHistory {
 
     private fun indexFile(): File = File(requireNotNull(historyDirectory), INDEX_FILE_NAME)
 
-    private fun readEntries(): List<TranscriptionHistoryEntry> {
-        val file = indexFile()
-        if (!file.exists()) return emptyList()
+    private fun backupFile() = File(requireNotNull(historyDirectory), "index.json.bak")
 
-        return try {
-            val array = JSONArray(file.readText())
-            buildList(array.length()) {
-                for (i in 0 until array.length()) {
-                    val objectJson = array.optJSONObject(i) ?: continue
-                    val entry = objectJson.toEntry() ?: continue
-                    if (File(requireNotNull(historyDirectory), entry.audioFileName).exists()) {
-                        add(entry)
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
+    private fun decode(file: File): List<TranscriptionHistoryEntry>? = runCatching {
+        val array = JSONArray(file.readText())
+        List(array.length()) { i -> requireNotNull(array.getJSONObject(i).toEntry()) }
+            .also { entries -> require(entries.distinctBy { it.audioFileName }.size == entries.size) }
+    }.getOrNull()
+
+    private fun readEntries(): List<TranscriptionHistoryEntry>? {
+        val index = indexFile()
+        val backup = backupFile()
+        decode(index)?.let { return it }
+        // Only a verified mirror may replace a broken index. Never sweep unindexed clips.
+        decode(backup)?.let { return it }
+        if (index.exists() || backup.exists()) return null
+        val files = index.parentFile?.listFiles() ?: return null
+        return if (files.none { it.extension in setOf("m4a", "ogg") }) emptyList() else null
     }
 
     private fun writeEntries(entries: List<TranscriptionHistoryEntry>) {
@@ -179,19 +176,32 @@ object TranscriptionHistory {
             })
         }
 
-        tempFile.writeText(array.toString())
-        if (!tempFile.renameTo(indexFile())) {
-            tempFile.delete()
-            throw IllegalStateException("Could not update transcription history index.")
+        val serialized = array.toString()
+        tempFile.writeText(serialized)
+        val backup = backupFile()
+        // Invalidate the old mirror before committing to prevent deleted entries resurfacing.
+        if (backup.exists()) {
+            if (decode(indexFile()) == null && decode(backup) != null) {
+                check(backup.renameTo(indexFile()))
+            } else {
+                check(backup.delete())
+            }
         }
+        check(tempFile.renameTo(indexFile()))
+        updates.value++
+        runCatching {
+            tempFile.writeText(serialized)
+            check(tempFile.renameTo(backup))
+        }.onFailure { tempFile.delete() }
     }
 
     private fun JSONObject.toEntry(): TranscriptionHistoryEntry? {
-        val id = optString("id").takeIf { it.isNotBlank() } ?: return null
+        val id = (opt("id") as? String)?.takeIf { it.isNotBlank() } ?: return null
         val audioFileName = optString("audioFileName").takeIf {
-            it.endsWith(".m4a", ignoreCase = true) || it.endsWith(".ogg", ignoreCase = true)
+            it == "$id.m4a" || it == "$id.ogg"
         } ?: return null
-        val text = optString("text").takeIf { it.isNotBlank() } ?: return null
+        if (File(audioFileName).name != audioFileName || optLong("timestampMs") <= 0L) return null
+        val text = (opt("text") as? String)?.takeIf { it.isNotBlank() } ?: return null
         return TranscriptionHistoryEntry(
             id = id,
             timestampMs = optLong("timestampMs"),

@@ -27,6 +27,8 @@ class SettingsSubpagesTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithContentDescription("Settings").performClick()
             compose.onNodeWithText("Dictation").performScrollTo().performClick()
+            compose.onNodeWithText("Quick").performScrollTo().performClick().assertIsSelected()
+            compose.onNodeWithText("Private mode").performScrollTo().assertIsOff().performClick().assertIsOn()
             val verbatim = compose.onNodeWithText("Verbatim")
             verbatim.performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
 

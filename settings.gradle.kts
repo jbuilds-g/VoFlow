@@ -20,6 +20,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AuraVoice"
+rootProject.name = "VoFlow"
 
 include(":app")

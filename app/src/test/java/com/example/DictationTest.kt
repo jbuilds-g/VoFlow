@@ -57,6 +57,83 @@ class DictationTest {
         assertEquals("awaiting insertion", pending.value)
     }
 
+    @Test fun incompleteAudioIsRetryableAndIncompleteEditingPreservesDraft() = runTest {
+        val partial = """{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"partial"}]}}]}"""
+        var count = 0
+        val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val response = if (++count == 1) """{"text":"complete draft"}""" else partial
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build())
+        val clip = File.createTempFile("draft", ".m4a")
+        try {
+            clip.writeText("test")
+            var fallback = false
+            val result = client.transcribeAudio("key", clip, "smart") { fallback = true }
+            assertTrue(fallback)
+            assertEquals("complete draft", result.getOrThrow())
+            assertTrue(client.transcribeAudio("key", clip, "verbatim").exceptionOrNull() is GeminiApiClient.IncompleteTranscript)
+            assertTrue(client.parseCandidatesText("{}").exceptionOrNull() is GeminiApiClient.IncompleteTranscript)
+            java.io.RandomAccessFile(clip, "rw").use { it.setLength(GeminiApiClient.MAX_AUDIO_BYTES + 1) }
+            assertTrue(client.transcribeAudio("key", clip).isFailure)
+            assertEquals(3, count)
+        } finally {
+            clip.delete()
+        }
+    }
+
+    @Test fun quickModeUsesOneRequestWithVocabularyAndSkipsThoughts() = runTest {
+        var calls = 0
+        val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            calls++
+            val request = chain.request()
+            val payload = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+            assertTrue(payload.contains("VoFlow"))
+            assertTrue(payload.contains("Remove fillers"))
+            val response = """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"hidden"},{"text":"VoFlow"}]}}]}"""
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build())
+        val clip = File.createTempFile("quick", ".m4a")
+        try {
+            clip.writeText("test")
+            assertEquals("VoFlow", client.transcribeAudio("key", clip, "quick", vocabulary = "VoFlow").getOrThrow())
+            assertEquals(1, calls)
+        } finally {
+            clip.delete()
+        }
+    }
+
+    @Test fun unreadableHistoryNeverDestroysRecordings() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val history = com.example.data.TranscriptionHistory
+        history.initialize(app)
+        history.clear(app)
+        val directory = File(app.filesDir, "transcription_history")
+        val clip = File.createTempFile("voice", ".m4a", app.cacheDir).apply { writeText("original") }
+        val entry = requireNotNull(history.save(app, clip, "transcript", 300, "test", "smart"))
+        val audio = File(directory, entry.audioFileName)
+        val index = File(directory, "index.json")
+        val temp = File(directory, "index.json.tmp")
+        assertTrue(temp.mkdir())
+        clip.writeText("unsaved")
+        assertNull(history.save(app, clip, "unsaved", 100, "test", "smart"))
+        assertTrue(temp.delete())
+        assertEquals(entry, history.getAll(app).single())
+        index.writeText("[")
+        assertEquals(entry, history.getAll(app).single())
+        File(directory, "index.json.bak").writeText("[{}]")
+        assertFalse(history.cleanupExpired())
+        assertFalse(history.delete(app, entry.id))
+        clip.writeText("new")
+        assertNull(history.save(app, clip, "new", 500, "test", "smart"))
+        assertEquals("original", audio.readText())
+        assertEquals("[", index.readText())
+        history.clear(app)
+        assertFalse(audio.exists())
+        clip.delete()
+    }
+
     @Test fun selectionPreservesSurroundingTextAndCaret() {
         assertEquals(SelectionEdit("a🦊z", 3), selectionEdit("aXXz", 3, 1, "🦊"))
         assertEquals(SelectionEdit("aXb", 2), selectionEdit("ab", 1, 1, "X"))
@@ -119,8 +196,10 @@ class DictationTest {
         val client = GeminiApiClient(okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests.add(request)
-            val isEdit = request.header("x-goog-api-key") != null
+            assertEquals("key", request.header("x-goog-api-key"))
+            assertNull(request.url.queryParameter("key"))
             val body = okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+            val isEdit = !body.contains("inline_data")
             if (isEdit) {
                 assertTrue(body.contains(draft))
                 assertFalse(body.contains("inline_data"))
@@ -186,6 +265,57 @@ class DictationTest {
         service.onAccessibilityEvent(event)
         assertTrue(service.deliverTranscription("hello"))
         assertEquals("hello", org.robolectric.shadow.api.Shadow.extract<ConnectionShadow>(connection).committedText)
+        assertFalse(service.confirmDelivery())
+        assertFalse(service.hasUndo())
+    }
+
+    @Test fun undoRequiresTheOriginalEditorTextAndCaret() {
+        val service = mock(AuraAccessibilityService::class.java, CALLS_REAL_METHODS)
+        val field = mock(AccessibilityNodeInfo::class.java)
+        doReturn(emptyList<android.view.accessibility.AccessibilityWindowInfo>()).`when`(service).windows
+        doReturn(field).`when`(service).rootInActiveWindow
+        `when`(field.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)).thenReturn(field)
+        `when`(field.isEditable).thenReturn(true)
+        `when`(field.isFocused).thenReturn(true)
+        `when`(field.isVisibleToUser).thenReturn(true)
+        `when`(field.isEnabled).thenReturn(true)
+        `when`(field.refresh()).thenReturn(true)
+        `when`(field.packageName).thenReturn("chat.app")
+        `when`(field.performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())).thenReturn(true)
+        fun content(value: String) {
+            `when`(field.text).thenReturn(value)
+            `when`(field.textSelectionStart).thenReturn(value.length)
+            `when`(field.textSelectionEnd).thenReturn(value.length)
+        }
+        fun insert() {
+            content("one")
+            service.captureEditor()
+            assertTrue(service.insertInCapturedEditor("two"))
+        }
+        insert()
+        content("one two!")
+        assertFalse(service.undoLast())
+        insert()
+        content("one two")
+        assertTrue(service.undoLast())
+        assertFalse(service.undoLast())
+        verify(field, times(3)).performAction(eq(AccessibilityNodeInfo.ACTION_SET_TEXT), any())
+    }
+
+    @Test fun cancelDiscardsRecordingWithoutUpload() {
+        val service = Robolectric.buildService(OverlayService::class.java).get()
+        val recorder = mock(AudioCaptureEngine::class.java)
+        val prefs = mock(SecurePreferences::class.java)
+        val clip = File.createTempFile("cancel", ".m4a")
+        `when`(prefs.getApiKey()).thenReturn("key")
+        `when`(recorder.startRecording()).thenReturn(Result.success(clip))
+        ReflectionHelpers.setField(service, "audioCaptureEngine", recorder)
+        ReflectionHelpers.setField(service, "securePreferences", prefs)
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "startRecording")
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "discardResult")
+        verify(recorder).cancelRecording()
+        assertFalse(clip.exists())
+        assertEquals(OverlayState.IDLE, OverlayService.overlayState.value)
     }
 
     @Test fun micWindowAndEditorRedrawStillDeliverAutomatically() = runTest {
@@ -288,10 +418,16 @@ class DictationTest {
             `when`(prefs.getTranscriptionMode()).thenReturn("smart")
             `when`(recorder.startRecording()).thenReturn(Result.success(clip))
             `when`(recorder.stopRecording()).thenReturn(clip)
-            `when`(client.transcribeAudio("test-key", clip, "smart", "model"))
+            `when`(prefs.vocabulary()).thenReturn("")
+            suspend fun GeminiApiClient.request() = transcribeAudio(
+                eq("test-key") ?: "", eq(clip) ?: clip, eq("smart") ?: "", eq("model") ?: "",
+                eq("") ?: "", any<() -> Unit>() ?: {}
+            )
+            `when`(client.request())
                 .thenReturn(Result.failure(IOException("offline")), Result.success("hello"))
             `when`(client.resolveModel("model")).thenReturn("model")
             val service = Robolectric.buildService(OverlayService::class.java).get()
+            ReflectionHelpers.setField(service, "historyScope", this)
             ReflectionHelpers.setField(service, "audioCaptureEngine", recorder)
             ReflectionHelpers.setField(service, "securePreferences", prefs)
             ReflectionHelpers.setField(service, "geminiApiClient", client)
@@ -307,7 +443,7 @@ class DictationTest {
             runCurrent()
             verify(recorder).startRecording()
             verify(recorder).stopRecording()
-            verify(client, times(2)).transcribeAudio("test-key", clip, "smart", "model")
+            verify(client, times(2)).request()
             assertEquals(OverlayState.COPY, OverlayService.overlayState.value)
             assertFalse(clip.exists())
             ReflectionHelpers.callInstanceMethod<Unit>(service, "discardResult")

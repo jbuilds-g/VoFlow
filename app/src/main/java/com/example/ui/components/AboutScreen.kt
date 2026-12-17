@@ -93,6 +93,10 @@ internal fun SettingsScreen(
     availableModels: List<GeminiModel>,
     hasSavedApiKey: Boolean,
     onModelSelect: (String) -> Unit,
+    privateMode: Boolean,
+    onPrivateMode: (Boolean) -> Unit,
+    vocabulary: String,
+    onVocabulary: (String) -> Unit,
     transcriptionMode: String,
     onModeSelect: (String) -> Unit,
     useExperimentalOpus: Boolean,
@@ -167,6 +171,10 @@ internal fun SettingsScreen(
 
             SettingsPage.DICTATION -> {
                 DictationPreferencesSection(
+                    privateMode = privateMode,
+                    onPrivateMode = onPrivateMode,
+                    vocabulary = vocabulary,
+                    onVocabulary = onVocabulary,
                     transcriptionMode = transcriptionMode,
                     onModeSelect = onModeSelect,
                     useExperimentalOpus = useExperimentalOpus,

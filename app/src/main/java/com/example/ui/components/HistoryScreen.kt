@@ -1,7 +1,10 @@
 package com.example.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.media.MediaPlayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -63,6 +66,7 @@ import java.util.Date
 fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
     val context = LocalContext.current
     var entries by remember { mutableStateOf(emptyList<TranscriptionHistoryEntry>()) }
+    var unavailable by remember { mutableStateOf(false) }
     var playingId by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -113,14 +117,25 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
         }
     }
 
-    fun deleteEntry(id: String) {
-        if (playingId == id) stopPlayback()
-        TranscriptionHistory.delete(context, id)
-        entries = TranscriptionHistory.getAll(context)
+    val scope = rememberCoroutineScope()
+    fun modifyHistory(action: () -> Unit) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching(action) }
+            if (result.isFailure) android.widget.Toast.makeText(context,
+                "Could not update history. Check device storage.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
-    LaunchedEffect(Unit) {
-        entries = TranscriptionHistory.getAll(context)
+    fun deleteEntry(id: String) {
+        if (playingId == id) stopPlayback()
+        modifyHistory { check(TranscriptionHistory.delete(context, id)) }
+    }
+
+    val revision by TranscriptionHistory.changes.collectAsState()
+    LaunchedEffect(revision) {
+        val loaded = withContext(Dispatchers.IO) { TranscriptionHistory.load(context) }
+        unavailable = loaded == null
+        entries = loaded.orEmpty()
     }
 
     DisposableEffect(Unit) {
@@ -143,7 +158,7 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (entries.isNotEmpty()) {
+            if (entries.isNotEmpty() || unavailable) {
                 OutlinedButton(onClick = { showClearDialog = true }, shape = MaterialTheme.shapes.medium) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
@@ -154,7 +169,9 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
 
         Spacer(Modifier.height(16.dp))
 
-        if (entries.isEmpty()) {
+        if (unavailable) {
+            Text("History could not be read. Recordings are preserved. Reopen History to retry. Clear permanently deletes the recordings.")
+        } else if (entries.isEmpty()) {
             HistoryEmptyState(modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = bottomPadding + 16.dp))
         } else {
             LazyColumn(
@@ -171,8 +188,7 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
                         onStop = { if (playingId == entry.id) stopPlayback() },
                         onOpen = { selectedEntry = entry },
                         onCopy = {
-                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Transcription", entry.text))
+                            com.example.copyDictation(context, entry.text)
                         },
                         onDelete = { deleteId = entry.id }
                     )
@@ -203,8 +219,7 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Transcription", entry.text))
+                    com.example.copyDictation(context, entry.text)
                     selectedEntry = null
                 }) { Text("Copy text") }
             },
@@ -235,8 +250,7 @@ fun HistoryScreen(modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
             confirmButton = {
                 TextButton(onClick = {
                     stopPlayback()
-                    TranscriptionHistory.clear(context)
-                    entries = emptyList()
+                    modifyHistory { TranscriptionHistory.clear(context) }
                     showClearDialog = false
                 }) { Text("Clear all") }
             },
